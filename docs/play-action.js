@@ -7,7 +7,7 @@
 // Positions only ever come from the rules, never as text from a link.
 import * as R from './rules-action.js';
 import { PONG, pongSpot, draw as boards } from './boards.js';
-import { playback, pause, sound, sling, steady, calm } from './fx.js';
+import { playback, pause, sound, sling, steady, aimAround, powerBar, calm } from './fx.js';
 
 const other = p => 1 - p;
 const range = n => Array.from({ length: n }, (_, i) => i);
@@ -78,7 +78,7 @@ function firstTouch(balls, x, y) {
 }
 const pool = {
   draw: drawPool,
-  arm(el, { s }, api) {
+  arm(el, { s, local }, api) {
     const root = el.querySelector('svg'), aim = el.querySelector('.aiming');
     if (s.place) {
       root.style.cursor = 'pointer';
@@ -91,23 +91,24 @@ const pool = {
       };
       return;
     }
-    sling(el, {
-      max: 34,
-      show(p) {
-        if (!p) { aim.innerHTML = ''; return; }
-        // Draw exactly the direction that will be sent, not the raw finger angle.
-        const { x, y } = R.unpackShot(shotOf(p)), c = s.balls[0], { d, hit } = firstTouch(s.balls, x, y), gx = c.x + x * d, gy = c.y + y * d;
-        let after = '';
-        if (hit) {
-          const nx = (hit.x - gx) / (2 * R.POOL.r), ny = (hit.y - gy) / (2 * R.POOL.r);
-          after = `<path d="M${n2(hit.x)} ${n2(hit.y)}l${n2(nx * 9)} ${n2(ny * 9)}" class="after"/>`;
-        }
-        const back = 2 + p.power * 9;
-        aim.innerHTML = `<path d="M${n2(c.x)} ${n2(c.y)}L${n2(gx)} ${n2(gy)}" class="guide"/><circle cx="${n2(gx)}" cy="${n2(gy)}" r="1.35" class="ghost-ball"/>${after}
-          <path d="M${n2(c.x - x * back)} ${n2(c.y - y * back)}l${n2(-x * 30)} ${n2(-y * 30)}" class="stick"/>`;
-      },
-      fire: p => api.commit(Math.max(1, shotOf(p) % 64) + Math.floor(shotOf(p) / 64) * 64),
-    });
+    let power = 0;
+    const c = s.balls[0];
+    local.aim ??= { x: 0, y: -1 };
+    const show = () => {
+      // Draw exactly the direction that will be sent, not the raw finger angle.
+      const { x, y } = R.unpackShot(R.packShot(local.aim.x, local.aim.y, 1)), { d, hit } = firstTouch(s.balls, x, y), gx = c.x + x * d, gy = c.y + y * d;
+      let after = '';
+      if (hit) {
+        const nx = (hit.x - gx) / (2 * R.POOL.r), ny = (hit.y - gy) / (2 * R.POOL.r);
+        after = `<path d="M${n2(hit.x)} ${n2(hit.y)}l${n2(nx * 9)} ${n2(ny * 9)}" class="after"/>`;
+      }
+      const back = 2 + power * 11;
+      aim.innerHTML = `<path d="M${n2(c.x)} ${n2(c.y)}L${n2(gx)} ${n2(gy)}" class="guide"/><circle cx="${n2(gx)}" cy="${n2(gy)}" r="1.35" class="ghost-ball"/>${after}
+        <path d="M${n2(c.x - x * back)} ${n2(c.y - y * back)}l${n2(-x * 30)} ${n2(-y * 30)}" class="stick"/>`;
+    };
+    aimAround(el, c, local.aim, v => { local.aim = v; show(); });
+    powerBar(el, p => { power = p; show(); }, p => api.commit(R.packShot(local.aim.x, local.aim.y, Math.max(p, 1 / 63))));
+    show();
   },
   async animate(el, { s }, to, m) {
     if (s.place) return;
@@ -116,6 +117,7 @@ const pool = {
     if (to.foul) await callOut(el, 25, 50, 'Foul');
   },
 };
+const CUE_HELP = 'Tap to aim, then pull the bar to shoot.';
 const GROUP = { solid: 'Solids', stripe: 'Stripes' };
 const foulNote = (s, seat) => s.foul ? (s.turn === seat ? `Foul: ${s.foul.toLowerCase()}. ` : '') : '';
 const eight = {
@@ -123,7 +125,7 @@ const eight = {
   how(s, seat) {
     if (s.place) return `${foulNote(s, seat)}You get the cue ball in hand.`;
     const mine = s.groups?.[seat], left = mine && s.balls.some((b, n) => b && n && R.groupOf(n) === mine);
-    return `${!s.shots ? 'Your break. ' : ''}${!mine ? 'Pot any ball but the 8 to claim solids or stripes.' : left ? `You are ${GROUP[mine].toLowerCase()}.` : 'Now sink the 8!'} Pull back anywhere and let go.`;
+    return `${!s.shots ? 'Your break. ' : ''}${!mine ? 'Pot any ball but the 8 to claim solids or stripes.' : left ? `You are ${GROUP[mine].toLowerCase()}.` : 'Now sink the 8!'} ${CUE_HELP}`;
   },
   tally: (s, p) => s.groups ? `${GROUP[s.groups[p]]} ${s.balls.filter((b, n) => b && n && R.groupOf(n) === s.groups[p]).length}` : 'Open',
   rules: 'Pot all your solids or stripes, then the 8. You keep shooting while you pot your own. Hitting the wrong ball first, hitting nothing, or potting the white is a foul, and the other player places the white anywhere. Potting the 8 early loses.',
@@ -132,7 +134,7 @@ const nine = {
   ...pool,
   how(s, seat) {
     if (s.place) return `${foulNote(s, seat)}You get the cue ball in hand.`;
-    return `${!s.shots ? 'Your break. ' : ''}Hit the ${s.balls.findIndex((b, n) => n && b)} first. Pull back anywhere and let go.`;
+    return `${!s.shots ? 'Your break. ' : ''}Hit the ${s.balls.findIndex((b, n) => n && b)} first. ${CUE_HELP}`;
   },
   rules: 'Always hit the lowest number on the table first. Pot anything after that and you shoot again. Whoever pots the 9 on a legal shot wins, even early. After a foul the other player places the white anywhere.',
 };

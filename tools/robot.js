@@ -46,8 +46,12 @@ const pool = () => {
   if (!stateNow().place) { // line up a random ball with a random pocket
     const { balls } = stateNow(), g = saved(), need = g.code === 'p9' ? [balls.findIndex((b, n) => n && b)] : balls.flatMap((b, n) => n && b ? [n] : []);
     const b = balls[any(need)], [px, py] = any([[0, 0], [50, 0], [0, 100], [50, 100]]), d = Math.hypot(b.x - px, b.y - py) || 1;
-    const x = b.x + (b.x - px) / d * 2.7 - balls[0].x, y = b.y + (b.y - py) / d * 2.7 - balls[0].y, l = Math.hypot(x, y) || 1, k = 60 + rnd() * 70;
-    return drag(-x / l * k, -y / l * k);
+    const s = $('.board svg'), m = s.getScreenCTM(), at = new DOMPoint(b.x + (b.x - px) / d * 2.7, b.y + (b.y - py) / d * 2.7).matrixTransform(m);
+    fire(s, 'pointerdown', at.x, at.y); fire(s, 'pointerup', at.x, at.y);
+    const bar = $('.cue-bar'), r = bar.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + 20, n = saved().moves.length;
+    fire(bar, 'pointerdown', x, y); fire(bar, 'pointermove', x, y + 60); fire(bar, 'pointermove', x, y); fire(bar, 'pointerup', x, y);
+    if (saved().moves.length !== n) problems.push(`${g.code}: sliding the bar back up should cancel`);
+    fire(bar, 'pointerdown', x, y); fire(bar, 'pointermove', x, y + r.height * (.15 + rnd() * .5)); return fire(bar, 'pointerup', x, y);
   }
   const r = $('.board svg').getBoundingClientRect();
   click($('.board svg'), r.left + r.width * (.1 + rnd() * .8), r.top + r.height * (.1 + rnd() * .8));

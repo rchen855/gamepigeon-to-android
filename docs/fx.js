@@ -136,3 +136,79 @@ export function steady(el, { w, h, lift, sway, show, fire }) {
     if (idle) follow();
   };
 }
+
+// Pool: the table only turns the stick. A tap points it at that spot; a drag turns it
+// from where it is, at half speed, so small corrections are easy and the finger can
+// stay clear of the ball being aimed at.
+export function aimAround(el, center, aim, turn) {
+  const svg = el.querySelector('svg'), point = pointIn(svg);
+  let id = null, down = null, last = 0, moved = false, angle = Math.atan2(aim.y, aim.x);
+  const set = a => { angle = a; turn({ x: Math.cos(a), y: Math.sin(a) }); };
+  const around = p => Math.atan2(p.y - center.y, p.x - center.x);
+  svg.style.touchAction = 'none';
+  svg.onpointerdown = e => {
+    if (id !== null) return;
+    const p = point(e);
+    if (!p) return;
+    id = e.pointerId; moved = false; last = around(p); down = { x: e.clientX, y: e.clientY };
+    hold(svg, e);
+  };
+  svg.onpointermove = e => {
+    if (e.pointerId !== id) return;
+    const p = point(e);
+    if (!p) return;
+    if (!moved && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 8) return; // still a tap
+    const now = around(p);
+    if (moved) set(angle + Math.atan2(Math.sin(now - last), Math.cos(now - last)) / 2);
+    moved = true; last = now;
+  };
+  svg.onpointerup = e => {
+    if (e.pointerId !== id) return;
+    id = null;
+    const p = point(e);
+    if (!moved && p && Math.hypot(p.x - center.x, p.y - center.y) > .5) set(around(p));
+  };
+  svg.onpointercancel = e => { if (e.pointerId === id) id = null; };
+  svg.tabIndex = 0;
+  svg.setAttribute('role', 'application');
+  svg.onkeydown = e => {
+    const way = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (!way) return;
+    e.preventDefault();
+    set(angle + way * (e.shiftKey ? .003 : .03));
+  };
+}
+
+// The bar beside the table: pull down for power, let go to shoot, slide back up to cancel.
+export function powerBar(el, change, shoot) {
+  const bar = document.createElement('div');
+  bar.className = 'cue-bar';
+  bar.innerHTML = '<i></i><b></b>';
+  bar.tabIndex = 0;
+  bar.setAttribute('role', 'slider');
+  bar.setAttribute('aria-label', 'Power. Enter shoots.');
+  bar.setAttribute('aria-orientation', 'vertical');
+  bar.setAttribute('aria-valuemin', '0');
+  bar.setAttribute('aria-valuemax', '100');
+  el.append(bar);
+  let id = null, from = 0, power = 0, done = false;
+  const set = p => {
+    power = Math.max(0, Math.min(1, p));
+    bar.style.setProperty('--power', power);
+    bar.setAttribute('aria-valuenow', Math.round(power * 100));
+    bar.lastChild.textContent = power ? `${Math.round(power * 100)}` : 'Pull';
+    change(power);
+  };
+  const fire = () => { if (done || power < .04) return set(0); done = true; const p = power; set(0); shoot(p); };
+  bar.onpointerdown = e => { if (id !== null || done) return; id = e.pointerId; from = e.clientY; hold(bar, e); set(0); };
+  bar.onpointermove = e => { if (e.pointerId === id) set((e.clientY - from) / (bar.clientHeight * .7)); };
+  bar.onpointerup = e => { if (e.pointerId !== id) return; id = null; fire(); };
+  bar.onpointercancel = e => { if (e.pointerId !== id) return; id = null; set(0); };
+  bar.onkeydown = e => {
+    const step = { ArrowDown: .05, ArrowUp: -.05 }[e.key];
+    if (!step && e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    if (step) set(power + step); else fire();
+  };
+  set(0);
+}
