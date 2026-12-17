@@ -1,0 +1,41 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Chat card maker</title>
+<p id="out">Drawing...</p>
+<div id="app" hidden></div>
+<!-- Draws the picture each game shows in a chat, using the game's own board code.
+     Run through tools/cards.py, which saves what this page sends back. -->
+<script type="module">
+import { GAMES } from '/games.js';
+import { picture } from '/app.js';
+
+const W = 1200, H = 630;
+const css = await (await fetch('/style.css')).text();
+for (const [code, game] of Object.entries(GAMES)) {
+  const board = picture(code);
+  const [, w, h] = /viewBox="\S+ \S+ (\S+) (\S+)"/.exec(board).map(Number);
+  const k = Math.min(620 / w, 560 / h), x = 1165 - w * k, y = (H - h * k) / 2;
+  const words = game.name.split(' '), lines = [];
+  for (const word of words) {
+    if (lines.length && (lines.at(-1) + ' ' + word).length <= 9) lines.push(lines.pop() + ' ' + word);
+    else lines.push(word);
+  }
+  const backing = { c4: '#2c6a60', mc: '#a8703f' }[code];
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><style>${css.replaceAll('<', '&lt;')}</style>
+    <rect width="${W}" height="${H}" fill="#1f4d46"/>
+    ${backing ? `<rect x="${x}" y="${y}" width="${w * k}" height="${h * k}" rx="30" fill="${backing}"/>` : ''}
+    <g class="g-${code}">${board.replace('<svg ', `<svg x="${x}" y="${y}" width="${w * k}" height="${h * k}" `)}</g>
+    <g font-family="Segoe UI, sans-serif" font-weight="800" fill="#f6efe0" font-size="${Math.min(92, Math.floor(900 / Math.max(...lines.map(l => l.length))))}">
+      ${lines.map((l, i) => `<text x="50" y="${H / 2 - (lines.length - 1) * 50 + i * 100 - 10}">${l.replace('&', '&amp;')}</text>`).join('')}
+      <text x="52" y="${H / 2 + lines.length * 50 + 45}" font-size="46" fill="#f4c95d">Your move</text></g></svg>`;
+  const img = new Image();
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  await img.decode();
+  const c = Object.assign(document.createElement('canvas'), { width: W, height: H });
+  c.getContext('2d').drawImage(img, 0, 0);
+  const png = await new Promise(r => c.toBlob(r, 'image/png'));
+  const reply = await fetch(`/save/${code}`, { method: 'POST', body: png });
+  if (!reply.ok) throw new Error(code);
+}
+document.getElementById('out').textContent = 'Done';
+</script>

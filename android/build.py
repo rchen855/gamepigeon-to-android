@@ -38,7 +38,7 @@ for d in ('classes', 'dex', 'assets', 'res/mipmap-xxxhdpi'):
 
 # The app ships the same pages as the website, minus the parts only a website uses.
 for f in (HERE.parent / 'docs').iterdir():
-    if f.name not in ('sw.js', 'og.png', 'icon-512.png'):
+    if f.is_file() and not f.name.startswith('card-') and f.name not in ('sw.js', 'og.png', 'icon-512.png', 'words.txt'):
         shutil.copy(f, OUT / 'assets')
 shutil.copytree(HERE / 'res', OUT / 'res', dirs_exist_ok=True)
 shutil.copy(HERE.parent / 'docs/icon-192.png', OUT / 'res/mipmap-xxxhdpi/icon.png')

@@ -1,6 +1,33 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "volley", "runtimeExecutable": "python", "runtimeArgs": ["-m", "http.server", "8123", "--directory", "docs"], "port": 8123 }
+    {
+      "name": "volley",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8123",
+        "--directory",
+        "docs"
+      ],
+      "port": 8123
+    },
+    {
+      "name": "cards",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "tools/cards.py"
+      ],
+      "port": 8124
+    },
+    {
+      "name": "robot",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "tools/robot.py"
+      ],
+      "port": 8125
+    }
   ]
 }

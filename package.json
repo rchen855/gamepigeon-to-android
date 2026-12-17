@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
+    "playtest": "python tools/robot.py",
     "start": "python -m http.server 8123 --directory docs"
   }
 }

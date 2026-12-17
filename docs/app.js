@@ -1,29 +1,44 @@
-import { GAMES, replay, play, countOf } from './games.js';
-import { toFragment, fromFragment, merge, newId, messageText, smsHref } from './link.js';
+import { GAMES, replay, play, countOf, seedOf, canUndo } from './games.js';
+import { toFragment, fromFragment, merge, newId, cleanNumber, messageText, smsHref } from './link.js';
 import { TEXT_GAMES, readReply, writeTurn, takeReplies } from './text.js';
-import { draw, PONG, pongSpot } from './boards.js';
+import { draw as boards } from './boards.js';
+import { random } from './rules-action.js';
+import { randomFleet } from './rules-more.js';
+import { ACTION } from './play-action.js';
+import { MORE, PICTURES, loadWords, ready } from './play-more.js';
+import { pause, sound, celebrate, muted, setMuted } from './fx.js';
 
 const app = document.getElementById('app');
 // Inside the Android app `phone` talks to Google Messages and games are played by
 // plain text. ?text turns on the same mode in a browser, for development.
 const phone = window.VolleyPhone ?? null;
 const textMode = !!phone || location.search === '?text';
+// The folder the site lives in. Each game also has its own page under it, only so
+// that its link shows that game's card in the chat.
+const ROOT = new URL('.', import.meta.url);
 const isApple = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent);
-const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const pause = ms => new Promise(r => setTimeout(r, ms));
 
-const HOW = {
-  cp: 'Pull back anywhere on the table and let go. Two balls a turn; sink both and you shoot again.',
-  c4: 'Drop discs. First to line up four wins.',
-  ch: 'Tap a piece, then a square. Pawns become queens.',
-  ck: 'Captures are forced, and jumps can chain.',
-  rv: 'Trap their discs between yours to flip them.',
-  db: 'Draw lines. Close a box to claim it and go again.',
-  mc: 'Sow seeds around. End in your store to go again.',
-  gm: 'Line up five. Tap a spot, then tap again to place.',
+// ---- what each game looks like and says. See play-action.js for the fields.
+const board = (code, how, rules, tally) => ({ draw: v => boards[code]({ ...v, over: !v.mine }), how, rules, tally });
+const UI = {
+  c4: board('c4', 'Tap a column to drop a disc.', 'Take turns dropping discs. First to line up four wins: across, down or diagonally.'),
+  ch: board('ch', s => s.last === null ? 'Tap a piece, then a square.' : 'Your move. Tap a piece, then a square.', 'Checkmate the king. To castle, move the king two squares. A pawn that reaches the far side becomes a queen.'),
+  ck: board('ck', s => s.chain !== null ? 'Keep jumping!' : 'Tap a piece, then a square.', 'Move diagonally and jump over their pieces to take them. If you can jump, you must. Reach the far side to crown a king, which also moves backwards.', (s, p) => s.board.filter(x => x?.who === p).length),
+  rv: board('rv', 'Tap a gold dot to place a disc.', 'Trap their discs between two of yours, in any direction, to flip them. If you cannot move, your turn is skipped. Most discs at the end wins.', (s, p) => countOf(s.board, p)),
+  db: board('db', 'Tap between two dots to draw a line.', 'Close the fourth side of a box to claim it and go again. Most boxes wins.', (s, p) => countOf(s.boxes, p)),
+  mc: board('mc', 'Tap one of your pits, along the bottom.', 'Seeds are dropped one by one around the board. End in your store, on the right, to go again. End in an empty pit of yours to capture the seeds opposite. Most seeds wins.', (s, p) => s.pits[p * 7 + 6]),
+  gm: board('gm', 'Tap a spot, then tap it again to place.', 'First to line up five wins: across, down or diagonally.'),
+  ...ACTION, ...MORE,
 };
+const SHELVES = [
+  ['Favourites', ['p8', 'cp', 'wh', 'bs', 'c4', 'gf']],
+  ['Aim and shoot', ['p9', 'dt', 'ar', 'bb', 'tk', 'ko', 'sb', 'pb']],
+  ['Words and cards', ['an', 'wb', 'tq', 'c8']],
+  ['Board games', ['ch', 'ck', 'rv', 'mc', 'db', 'fl', 'gm']],
+];
 
-// ---- storage: { code, moves, seat, sent, to, when }, plus { text, name, sentAt, oops } in text mode
+// ---- storage: { code, moves, seat, sent, to, when, name }, plus { clock } in timed
+// games and { text, sentAt, oops } in text mode.
 // seat: which player this phone is. sent: how many moves the other side has.
 const KEY = 'volley:';
 const load = id => { try { return JSON.parse(localStorage.getItem(KEY + id)); } catch { return null; } };
@@ -32,196 +47,375 @@ function save(id, g) {
   g.when = Date.now();
   try { localStorage.setItem(KEY + id, JSON.stringify(g)); } catch { storageOk = false; }
 }
+const stored = () => { try { return Object.keys(localStorage).filter(k => k.startsWith(KEY)); } catch { return []; } };
+const allGames = () => stored().map(k => ({ id: k.slice(KEY.length), ...load(k.slice(KEY.length)) }))
+  .filter(g => Object.hasOwn(GAMES, g.code) && Array.isArray(g.moves)).sort((a, b) => b.when - a.when);
+const statesOf = (g, id) => replay(GAMES[g.code], g.moves, seedOf(id));
 // Tell the Android app whose texts it may keep. Everyone else's are ignored.
 const watchFriends = () => phone?.watch(JSON.stringify([...new Set(allGames().filter(g => g.text && g.name).map(g => g.name.trim().toLowerCase()))]));
-const allGames = () => Object.keys(localStorage).filter(k => k.startsWith(KEY))
-  .map(k => ({ id: k.slice(KEY.length), ...load(k.slice(KEY.length)) }))
-  .filter(g => GAMES[g.code] && Array.isArray(g.moves))
-  .sort((a, b) => b.when - a.when);
+
+// This phone's own number, put in links so the other side can answer in one tap.
+const ME = 'volley-me';
+const myNumber = () => { try { return localStorage.getItem(ME) || ''; } catch { return ''; } };
+const setAddress = (hash, push) => {
+  if (textMode || location.pathname + location.hash === ROOT.pathname + hash) return;
+  // Browsers refuse if this happens too often. The address is only a convenience.
+  try { history[push ? 'pushState' : 'replaceState'](null, '', ROOT.pathname + hash); } catch { /* keep the old address */ }
+};
 
 let current = null; // id of the game on screen
 let run = 0; // goes up on every screen change so old animations stop
+let keys = null; // where typed letters go
+document.addEventListener('keydown', e => { if (keys && !e.ctrlKey && !e.metaKey && !e.altKey && !/INPUT|TEXTAREA/.test(e.target.tagName) && !document.querySelector('dialog[open]')) keys(e); });
+
+const el = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls ?? '', textContent: text ?? '' });
+const button = (text, cls, fn) => Object.assign(el('button', cls, text), { onclick: fn, type: 'button' });
+
+let toastTimer = 0;
+function toast(text, bad = false) {
+  let box = document.querySelector('.toast');
+  if (!box) { box = el('div'); box.setAttribute('role', 'status'); document.body.append(box); }
+  box.className = `toast ${bad ? 'bad' : ''}`;
+  box.textContent = text;
+  void box.offsetWidth; // restart the little entrance
+  box.classList.add('show');
+  if (bad) sound('bad');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => box.classList.remove('show'), 2200);
+}
+
+function help(code) {
+  const d = el('dialog', 'help'), close = button('Got it', 'main', () => d.close());
+  const mute = button('', 'link', () => { setMuted(!muted()); name(); });
+  const name = () => { mute.textContent = `Sound is ${muted() ? 'off' : 'on'}`; };
+  name();
+  d.append(el('h2', '', GAMES[code].name), el('p', '', UI[code].rules), close, mute);
+  d.onclick = e => { if (e.target === d) d.close(); };
+  d.onclose = () => d.remove();
+  document.body.append(d);
+  d.showModal();
+}
 
 function statusOf(g, s) {
   if (s.winner === 'draw') return 'Draw';
   if (s.winner !== null) return s.winner === g.seat ? 'You won' : 'You lost';
-  return s.turn === g.seat ? 'Your move' : g.sent < g.moves.length ? 'Ready to send' : 'Waiting for them';
-}
-function button(text, cls, fn) {
-  return Object.assign(document.createElement('button'), { textContent: text, className: cls, onclick: fn });
+  if (s.turn === g.seat) return 'Your move';
+  return g.sent < g.moves.length ? 'Ready to send' : 'Waiting for them';
 }
 
 // ---- home
-const DEMO = {
-  cp: [], c4: [3, 3, 2, 4, 4, 2], ch: [], ck: [], rv: [], db: [0, 31, 30, 5, 12, 40], mc: [2, 1], gm: [84, 85, 71, 97, 98],
-};
-const thumb = code => {
-  const s = replay(GAMES[code], DEMO[code]).at(-1);
-  return `<span class="thumb g-${code}" aria-hidden="true">${draw[code]({ s, legal: [], seat: 0, sel: null, over: true })}</span>`;
-};
+const fleetDemo = () => { const f = randomFleet(random(4)), g = randomFleet(random(9)); return [...f, ...g, 11, 23, 35, 47, 52, 64, 71, 88, 90, 6, 18]; };
+const DEMO = { c4: [3, 3, 2, 4, 4, 2], db: [0, 31, 30, 5, 12, 40], mc: [2, 1], gm: [84, 85, 71, 97, 98], ar: [2080, 1700, 2400], dt: [256 * 512 + 156, 220 * 512 + 270, 300 * 512 + 200] };
+const CROP = { p8: '12 10 26 20', p9: '12 10 26 20', sb: '-3 -3 36 36', gf: '-2 -2 54 52', bs: '-1 -1 102 102', cp: '0 0 74 70', bb: '0 4 64 60', fl: '0 0 80 70', ar: '-6 -6 76 76' };
+const thumbs = {};
+// A picture of each game, also used by tools/cards.html for the chat cards.
+export function picture(code) {
+  let art = PICTURES[code];
+  if (!art) {
+    const demo = code === 'bs' ? fleetDemo() : DEMO[code] ?? [];
+    let s = GAMES[code].init(7);
+    try { for (const m of demo) s = play(GAMES[code], s, m); } catch { /* a demo move the rules refuse is just left out */ }
+    art = UI[code].draw({ s, seat: 0, mine: false, watching: code === 'bs', legal: [], sel: null, seed: 7, local: {} });
+    if (CROP[code]) art = art.replace(/viewBox="[^"]*"/, `viewBox="${CROP[code]}"`);
+  }
+  return art;
+}
+const thumb = code => thumbs[code] ??= `<span class="thumb g-${code}" aria-hidden="true">${picture(code)}</span>`;
 
-function home(note = '') {
+function home(note = '', to = '', name = '') {
   run++;
-  current = null;
+  current = keys = null;
+  setAddress('');
   watchFriends();
-  const games = allGames();
+  // Games opened and left without a move are not worth keeping.
+  for (const g of allGames()) if (!g.moves.length && !g.clock) localStorage.removeItem(KEY + g.id);
+  const games = allGames().flatMap(g => { try { return [{ g, s: statesOf(g, g.id).at(-1) }]; } catch { return []; } });
+  const rank = ({ g, s }) => s.winner !== null ? 3 : s.turn === g.seat ? 0 : g.sent < g.moves.length ? 1 : 2;
+  const live = games.filter(x => x.s.winner === null).sort((a, b) => rank(a) - rank(b)), over = games.filter(x => x.s.winner !== null);
   app.className = 'home';
   app.innerHTML = `
-    <header><h1>Volley</h1><p>${textMode ? 'Play here. Your friend gets the board as a text and replies with a number.' : 'Play your turn, then text it. Your friend needs no app, on Android or iPhone.'}</p></header>
+    <header><h1>Volley</h1>${games.length ? '' : `<p>${textMode ? 'Play here. Your friend gets the board as a text and replies with a number.' : 'Pick a game, take your turn and text it. Your friend needs no app, on Android or iPhone.'}</p>`}</header>
     ${phone && !phone.canListen() ? listenCard : ''}
-    ${note ? `<p class="note" role="alert">${note}</p>` : ''}
-    ${games.length ? '<section><h2>Your games</h2><ul class="games"></ul></section>' : ''}
-    <section><h2>Start a game</h2><div class="pick">${Object.entries(GAMES).filter(([code]) => !textMode || TEXT_GAMES.includes(code)).map(([code, g]) =>
-      `<button data-new="${code}">${thumb(code)}<span>${g.name}</span></button>`).join('')}</div></section>`;
+    <p class="note" role="alert" hidden></p>
+    ${live.length ? '<section><h2>Your games</h2><ul class="games live"></ul></section>' : ''}
+    <div class="shelves"></div>
+    ${over.length ? `<details class="done"><summary>Finished games (${over.length})</summary><ul class="games"></ul></details>` : ''}`;
+  if (note) { app.querySelector('.note').textContent = note; app.querySelector('.note').hidden = false; }
   app.querySelector('.listen')?.addEventListener('click', () => phone.askToListen());
-  const list = app.querySelector('.games');
-  for (const g of games) {
-    let s;
-    try { s = replay(GAMES[g.code], g.moves).at(-1); } catch { continue; }
-    const li = document.createElement('li');
-    li.innerHTML = '<button class="open"><b></b><span></span></button>';
-    li.querySelector('b').textContent = GAMES[g.code].name + (g.name || g.to ? ` with ${g.name || g.to}` : '');
-    li.querySelector('span').textContent = statusOf(g, s);
-    li.classList.toggle('ready', s.winner === null && (s.turn === g.seat || g.sent < g.moves.length));
-    li.querySelector('.open').onclick = () => show(g.id);
+
+  const row = ({ g, s }) => {
+    const li = el('li', rank({ g, s }) < 2 ? 'ready' : ''), open = button('', 'open', () => show(g.id, { push: true })), text = el('span', 'words');
+    open.innerHTML = thumb(g.code);
+    text.append(el('b', '', GAMES[g.code].name + (g.name || g.to ? ` with ${g.name || g.to}` : '')), el('span', '', statusOf(g, s)));
+    open.append(text);
     const drop = button('Remove', 'drop', () => {
-      if (!drop.dataset.sure) { drop.dataset.sure = 1; drop.textContent = 'Sure?'; return; }
+      if (!drop.dataset.sure) {
+        drop.dataset.sure = 1; drop.textContent = 'Sure?';
+        setTimeout(() => { delete drop.dataset.sure; drop.textContent = 'Remove'; }, 3000);
+        return;
+      }
       localStorage.removeItem(KEY + g.id);
-      home();
+      home('', to, name);
     });
-    li.append(drop);
-    list.append(li);
+    drop.setAttribute('aria-label', `Remove ${GAMES[g.code].name}`);
+    li.append(open, drop);
+    return li;
+  };
+  app.querySelector('.live')?.append(...live.map(row));
+  app.querySelector('.done ul')?.append(...over.map(row));
+
+  const shelves = app.querySelector('.shelves');
+  if (name || to) shelves.append(el('h2', 'with', `Next game with ${name || to}`));
+  for (const [title, codes] of SHELVES) {
+    const on = codes.filter(c => !textMode || TEXT_GAMES.includes(c));
+    if (!on.length) continue;
+    const part = el('section'), pick = el('div', 'pick');
+    for (const c of on) {
+      const b = button('', '', () => start(c, to, name, true));
+      b.dataset.new = c;
+      b.innerHTML = thumb(c);
+      b.append(el('span', '', GAMES[c].name));
+      pick.append(b);
+    }
+    part.append(el('h2', '', title), pick);
+    shelves.append(part);
   }
-  app.querySelectorAll('[data-new]').forEach(b => { b.onclick = () => start(b.dataset.new); });
 }
 
 const listenCard = `<div class="note"><b>Let Volley pick up replies</b><br>Turn on notification access and Volley will read your friend's move by itself. It only keeps texts from people you are playing, and the app has no internet access. Without it, you can type their move in.
   <button class="plain listen">Open settings</button>
   <small>If Android says the setting is restricted: open Volley's App info, tap the three dots, then "Allow restricted settings".</small></div>`;
 
-function start(code, to = '', name = '') {
-  const id = newId();
-  const g = { code, moves: [], seat: 0, sent: 0, to };
-  if (textMode) Object.assign(g, { text: true, name });
+function start(code, to = '', name = '', push = false) {
+  const id = newId(), g = { code, moves: [], seat: 0, sent: 0, to, name };
+  if (textMode) g.text = true;
   save(id, g);
-  show(id, null, '', g);
-  scrollTo(0, 0);
+  show(id, { g, push });
 }
 
 // ---- one game. seenUpTo: replay moves from here on before handing over.
-async function show(id, seenUpTo = null, note = '', g = load(id)) {
-  const me = ++run, game = GAMES[g.code], states = replay(game, g.moves);
+async function show(id, { seenUpTo = null, note = '', g = load(id), push = false } = {}) {
+  const game = GAMES[g.code], ui = UI[g.code], seed = seedOf(id);
+  let states;
+  try { states = statesOf(g, id); } catch { return home('That saved game could not be opened.'); }
+  const me = ++run, local = {};
   current = id;
+  keys = null;
+  setAddress(`#/${id}`, push); // so a refresh comes back to this game
   watchFriends();
-  let sel = null, busy = false;
+  let sel = null, busy = false, watching = false, ticker = 0;
   const state = () => states.at(-1);
 
   app.className = 'play';
   app.innerHTML = `
-    <nav><button class="back">All games</button><h1>${game.name}</h1></nav>
+    <nav><button type="button" class="back">All games</button><h1>${game.name}</h1><button type="button" class="ask-help" aria-label="How to play">?</button></nav>
     <p class="note" role="alert" hidden></p>
     <div class="score g-${g.code}"></div>
+    <div class="timer" hidden><i></i><b></b></div>
     <div class="board g-${g.code}"></div>
     <p class="status" role="status"></p>
     <div class="actions"></div>`;
-  const $ = q => app.querySelector(q);
+  scrollTo(0, 0);
+  const $ = q => app.querySelector(q), box = $('.board');
   if (note) { $('.note').textContent = note; $('.note').hidden = false; }
   $('.back').onclick = () => home();
+  $('.ask-help').onclick = () => help(g.code);
 
-  function paint(s = state()) {
-    const mine = !busy && s.winner === null && s.turn === g.seat;
-    $('.board').innerHTML = draw[g.code]({ s, legal: mine ? game.legal(s) ?? [] : [], seat: g.seat, sel, over: !mine });
+  const api = { game, commit, toast, repaint: () => { if (!busy) refresh(); }, onKey: fn => { keys = fn; } };
+  // While something is being shown, the board and buttons do not respond.
+  const setBusy = on => { busy = on; box.inert = on; if (on) keys = null; };
+  for (const type of ['pointerdown', 'click', 'keydown']) box.addEventListener(type, e => { if (busy) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+  const timed = s => ui.seconds && s.winner === null && s.turn === g.seat;
+  const view = (s, mine) => ({ s, seat: g.seat, mine, watching, legal: mine ? game.legal(s) ?? [] : [], sel, seed, local });
+
+  function paint(s = state(), fresh = false) {
+    const waiting = timed(s) && !g.clock, mine = !busy && !waiting && s.winner === null && s.turn === g.seat, v = view(s, mine);
+    box.classList.toggle('fresh', fresh);
+    box.onclick = box.onkeydown = box.onpointerdown = keys = null;
+    if (waiting && !busy) readyScreen();
+    else {
+      box.innerHTML = ui.draw(v);
+      ui.fill?.(box, v);
+      if (mine && ui.arm) ui.arm(box, v, api);
+      else if (mine) simpleTaps();
+    }
     $('.score').innerHTML = [g.seat, 1 - g.seat].map(p =>
-      `<span class="who ${s.winner === null && s.turn === p ? 'on' : ''}"><i class="p${p}"></i>${p === g.seat ? 'You' : 'Them'}<b>${tally(g.code, s, p)}</b></span>`).join('');
-    if (mine && g.code === 'cp') armThrow($('.board svg'), commit);
-    return mine;
+      `<span class="who ${s.winner === null && s.turn === p ? 'on' : ''}"><i class="p${p}"></i>${p === g.seat ? 'You' : 'Them'}<b>${ui.tally?.(s, p) ?? ''}</b></span>`).join('');
+    return { mine, waiting, v };
   }
 
-  function refresh() {
-    const s = state(), mine = paint(), over = s.winner !== null, unsent = g.sent < g.moves.length;
-    const mineLast = states.at(-2)?.turn === g.seat;
-    const box = $('.actions');
-    box.innerHTML = '';
-    $('.status').textContent = over ? `${statusOf(g, s)}${s.winner === g.seat ? '!' : '.'}`
-      : mine ? (s.ball ? 'Second ball. ' : unsent && mineLast ? 'You go again. ' : '') + HOW[g.code]
-      : unsent ? (mineLast ? 'Nice. Now send it.' : 'They go again. Send them the new board.')
-      : g.text ? `Waiting for ${g.name || 'them'} to text a move.` : 'Sent. Their reply will come as a text; tap the link in it.';
-    if (g.text) {
-      if (!mine && (unsent || !over)) textBox(box, over, unsent);
-      if (g.moves.length && !mineLast) {
-        box.append(button('Undo their move', 'plain', () => { g.moves.pop(); states.pop(); g.sent = Math.min(g.sent, g.moves.length); save(id, g); refresh(); }));
-      }
-    } else if (!mine && mineLast) sendBox(box, over, unsent);
-    if (unsent && mineLast && game.undo) {
-      box.append(button('Undo', 'plain', () => { g.moves.pop(); states.pop(); sel = null; save(id, g); refresh(); }));
-    }
-    if (over) box.append(button('Rematch', 'plain', () => start(g.code, g.to, g.name)));
-  }
-
-  async function commit(m) {
-    if (busy) return;
-    const next = play(game, state(), m);
-    g.moves.push(m); states.push(next); sel = null;
-    save(id, g);
-    if (g.code === 'cp') {
-      busy = true;
-      await flyBall($('.board svg'), next.last);
+  // Timed games show nothing until the player is ready for the clock to run.
+  function readyScreen() {
+    box.innerHTML = '<div class="ready"><p></p><button type="button" class="main"></button></div>';
+    const go = box.querySelector('button'), say = box.querySelector('p');
+    say.textContent = `${ui.seconds} seconds on the clock`;
+    const begin = () => { g.clock = { end: Date.now() + ui.seconds * 1000 }; save(id, g); sound('tap'); refresh(); };
+    if (!ui.needsWords || ready()) { go.textContent = 'Start'; go.onclick = begin; return; }
+    go.textContent = 'Loading words...';
+    go.disabled = true;
+    loadWords().then(() => me === run && refresh(), () => {
       if (me !== run) return;
-      busy = false;
-    }
-    refresh();
+      say.textContent = 'The word list did not load. Check your connection.';
+      go.textContent = 'Try again'; go.disabled = false; go.onclick = () => refresh();
+    });
+  }
+  function runClock() {
+    const on = timed(state()) && g.clock;
+    $('.timer').hidden = !on;
+    if (!on) { clearInterval(ticker); ticker = 0; return; }
+    const tick = () => {
+      if (me !== run) return clearInterval(ticker);
+      const left = Math.max(0, g.clock.end - Date.now());
+      $('.timer i').style.width = `${left / ui.seconds / 10}%`;
+      $('.timer b').textContent = Math.ceil(left / 1000);
+      $('.timer').classList.toggle('soon', left < 10000);
+      if (left || busy) return;
+      clearInterval(ticker); ticker = 0;
+      commit(ui.buzzer);
+      toast('Time!');
+    };
+    if (!ticker) { ticker = setInterval(tick, 200); tick(); }
   }
 
-  function choose(el) {
-    if (!el || busy) return;
-    const at = +el.dataset.at;
+  function refresh(fresh = false) {
+    if (ui.needsWords && g.clock && timed(state()) && !ready()) { // reloaded halfway through a round
+      loadWords().then(() => me === run && refresh(), () => me === run && toast('The word list did not load.', true));
+      return;
+    }
+    const s = state(), { mine, waiting, v } = paint(s, fresh), over = s.winner !== null, unsent = g.sent < g.moves.length;
+    const mineLast = states.at(-2)?.turn === g.seat, actions = $('.actions'), status = $('.status');
+    actions.innerHTML = '';
+    status.classList.toggle('big', over);
+    const how = typeof ui.how === 'function' ? ui.how(s, g.seat, v) : ui.how;
+    status.textContent = over ? `${statusOf(g, s)}${s.winner === g.seat ? '!' : '.'}`
+      : mine || waiting ? how
+      : unsent ? (mineLast ? 'Nice. Now send it.' : 'They go again. Send them the new board.')
+      : g.text ? `Waiting for ${g.name || 'them'} to text a move.` : 'Sent. Their reply will come as a text. Tap the link in it.';
+    if (mine && ui.buttons) {
+      const row = el('div', 'choices');
+      for (const [text, what, main] of ui.buttons(s, v)) {
+        const b = button(text, main ? 'main' : 'plain', () => {
+          const m = typeof what === 'function' ? what(api) : what;
+          if (m !== undefined) commit(m);
+        });
+        b.disabled = what === null;
+        row.append(b);
+      }
+      if (row.children.length) actions.append(row);
+    }
+    if (g.text) {
+      if (!mine && (unsent || !over)) textBox(actions, over, unsent);
+      if (g.moves.length && !mineLast) {
+        actions.append(button('Undo their move', 'plain', () => { g.moves.pop(); states.pop(); g.sent = Math.min(g.sent, g.moves.length); save(id, g); refresh(); }));
+      }
+    } else if (!mine && !waiting && mineLast) sendBox(actions, over, unsent);
+    if (unsent && mineLast && canUndo(game, states.at(-2))) {
+      actions.append(button('Undo', 'plain', () => { g.moves.pop(); states.pop(); sel = null; save(id, g); refresh(); }));
+    }
+    if (over) {
+      actions.append(button('Rematch', actions.querySelector('.main') ? 'plain' : 'main', () => start(g.code, g.to, g.name)));
+      actions.append(button('Play something else', 'plain', () => home('', g.to, g.name)));
+    }
+    if (ui.seconds) runClock();
+  }
+
+  async function commit(input) {
+    if (busy || me !== run) return;
+    const list = [].concat(input), from = state(), fromView = view(from, false), added = [];
+    try { for (const m of list) added.push(play(game, added.at(-1) ?? from, m)); } catch { toast('That move is not allowed.', true); return refresh(); }
+    g.moves.push(...list); states.push(...added); sel = null;
+    save(id, g);
+    const next = state();
+    if (!ui.seconds) for (const k of Object.keys(local)) delete local[k];
+    if (ui.animate && list.length === 1) {
+      setBusy(true);
+      $('.actions').inert = true;
+      try { await ui.animate(box, fromView, next, list[0]); } catch (e) { console.error(e); } // a drawing slip must not lose the turn
+      if (me !== run) return;
+      setBusy(false);
+      $('.actions').inert = false;
+    } else if (!ui.seconds) sound('tap');
+    finish(next);
+    refresh(true);
+  }
+  function finish(s) {
+    if (s.winner === g.seat) { sound('win'); celebrate(); } else if (s.winner === 1 - g.seat) sound('lose');
+  }
+
+  function choose(node) {
+    if (!node || busy) return;
+    const at = +node.dataset.at;
     if (g.code === 'ch' || g.code === 'ck') {
       const m = sel * 64 + at;
       if (sel !== null && game.legal(state()).includes(m)) return commit(m);
       sel = sel === at ? null : at;
-      return paint();
+      return void paint();
     }
     // Gomoku targets are small on a phone, so the first tap only previews.
-    if (g.code === 'gm' && sel !== at) { sel = at; return paint(); }
+    if (g.code === 'gm' && sel !== at) { sel = at; return void paint(); }
     commit(at);
   }
-  $('.board').onclick = e => choose(e.target.closest('[data-at]'));
-  $('.board').onkeydown = e => {
-    const t = e.target.closest('[data-at]');
-    if (!t || (e.key !== 'Enter' && e.key !== ' ')) return;
-    e.preventDefault();
-    choose(t);
-    $(`.board [data-at="${t.dataset.at}"]`)?.focus();
-  };
+  function simpleTaps() {
+    box.onclick = e => choose(e.target.closest('[data-at]'));
+    box.onkeydown = e => {
+      const t = e.target.closest('[data-at]');
+      if (!t || (e.key !== 'Enter' && e.key !== ' ')) return;
+      e.preventDefault();
+      choose(t);
+      box.querySelector(`[data-at="${t.dataset.at}"]`)?.focus();
+    };
+  }
 
   function sendBox(box, over, unsent) {
-    const url = location.origin + location.pathname + toFragment({ code: g.code, id, moves: g.moves });
-    const text = messageText(game.name, url, over);
+    const message = () => messageText(game.name, ROOT.href + g.code + '/' + toFragment({ code: g.code, id, moves: g.moves, from: myNumber() }), over);
     const markSent = () => {
       if (g.sent === g.moves.length) return;
       g.sent = g.moves.length;
       save(id, g);
       setTimeout(() => me === run && refresh(), 600); // after the tap has opened Messages
     };
-    const label = document.createElement('label');
-    label.innerHTML = 'Friend\'s number <small>(optional, stays on this phone)</small><input type="tel" autocomplete="off">';
-    const input = label.querySelector('input');
-    const a = Object.assign(document.createElement('a'), {
-      className: 'main', textContent: unsent ? 'Send in Messages' : 'Send again', onclick: markSent,
-    });
-    const aim = () => { a.href = smsHref(input.value, text, isApple); };
-    input.value = g.to;
-    input.oninput = () => { g.to = input.value.replace(/[^+\d() -]/g, ''); save(id, g); aim(); };
-    aim();
-    box.append(label, a);
-    if (navigator.share) {
-      box.append(button('Share another way', 'plain', () => navigator.share({ text }).then(markSent, () => {})));
+    const a = Object.assign(document.createElement('a'), { className: 'main', textContent: unsent ? 'Send' : 'Send again', onclick: markSent });
+    const who = document.createElement('details'), title = document.createElement('summary');
+    who.append(title);
+    const aim = () => {
+      a.href = smsHref(g.to, message(), isApple);
+      title.textContent = cleanNumber(g.to) ? `To ${g.name || g.to}` : 'Send to';
+    };
+    const field = (label, hint, value, set) => {
+      const l = document.createElement('label');
+      l.innerHTML = `${label} <small>${hint}</small><input type="tel" autocomplete="${label === 'Your number' ? 'tel' : 'off'}">`;
+      const input = l.querySelector('input');
+      input.value = value;
+      input.oninput = () => { set(input.value.replace(/[^+\d() -]/g, '')); aim(); };
+      who.append(l);
+    };
+    // Chrome on Android can offer the phone's own contact picker.
+    if (navigator.contacts?.select) {
+      who.append(button('Choose from contacts', 'plain pick-one', async () => {
+        try {
+          const [c] = await navigator.contacts.select(['name', 'tel']);
+          if (!c?.tel?.length) return;
+          Object.assign(g, { to: c.tel[0], name: c.name?.[0] ?? '' });
+          save(id, g);
+          refresh();
+        } catch { /* closed or refused */ }
+      }));
     }
-    box.append(button('Copy message', 'plain', async e => {
+    field('Friend\'s number', '(optional, opens the right chat)', g.to, v => { g.to = v; delete g.name; save(id, g); });
+    field('Your number', '(optional, lets them reply in one tap)', myNumber(), v => { try { localStorage.setItem(ME, v); } catch { /* not saved */ } });
+    // Someone who was invited already has the number to answer, so nothing to fill in.
+    who.open = !cleanNumber(g.to) || (g.seat === 0 && !myNumber());
+    aim();
+    box.append(...(who.open ? [who, a] : [a, who]));
+    const extra = document.createElement('div');
+    extra.className = 'extra';
+    if (navigator.share) extra.append(button('Share', 'link', () => navigator.share({ text: message() }).then(markSent, () => {})));
+    extra.append(button('Copy', 'link', async e => {
       const b = e.target;
-      try { await navigator.clipboard.writeText(text); b.textContent = 'Copied'; } catch { prompt('Copy this message:', text); }
+      try { await navigator.clipboard.writeText(message()); b.textContent = 'Copied'; } catch { prompt('Copy this message:', message()); }
       markSent();
     }));
+    box.append(extra);
     if (!storageOk) {
       box.append(Object.assign(document.createElement('p'), {
         className: 'note', textContent: 'This browser is not saving games (private mode?). Keep the text thread: the links still work.',
@@ -278,108 +472,64 @@ async function show(id, seenUpTo = null, note = '', g = load(id)) {
   }
 
   // Play back what the other side did since this phone last looked.
-  if (seenUpTo !== null && seenUpTo < g.moves.length) {
-    busy = true;
-    $('.status').textContent = 'Watch their turn...';
-    for (let n = seenUpTo; n < g.moves.length; n++) {
-      paint(states[n]);
-      await pause(n === seenUpTo ? 500 : 250);
-      if (me !== run) return;
-      if (g.code === 'cp') await flyBall($('.board svg'), states[n + 1].last);
-      if (me !== run) return;
-      paint(states[n + 1]);
-      await pause(350);
-      if (me !== run) return;
+  if (seenUpTo !== null && seenUpTo < g.moves.length && !ui.quiet) {
+    const steps = [];
+    for (let n = seenUpTo; n < g.moves.length; n++) if (!ui.watch || ui.watch(states[n], states[n + 1])) steps.push(n);
+    if (steps.length) {
+      watching = true;
+      setBusy(true);
+      $('.status').textContent = 'Watch their turn...';
+      $('.actions').append(button('Skip', 'plain', () => show(id)));
+      for (const n of steps) {
+        paint(states[n]);
+        await pause(n === steps[0] ? 500 : 200);
+        if (me !== run) return;
+        if (ui.animate) {
+          try { await ui.animate(box, view(states[n], false), states[n + 1], g.moves[n]); } catch (e) { console.error(e); }
+          if (me !== run) return;
+        }
+        paint(states[n + 1], true);
+        await pause(ui.animate ? 150 : 350);
+        if (me !== run) return;
+      }
+      watching = false;
+      setBusy(false);
     }
-    busy = false;
+    if (state().winner !== null) finish(state());
   }
   refresh();
 }
 
-function tally(code, s, p) {
-  if (code === 'cp') return `${s.cups[p].filter(Boolean).length} left`;
-  if (code === 'rv') return countOf(s.board, p);
-  if (code === 'db') return countOf(s.boxes, p);
-  if (code === 'mc') return s.pits[p * 7 + 6];
-  if (code === 'ck') return s.board.filter(x => x?.who === p).length;
-  return '';
-}
-
-// ---- Cup Pong: pull back like a slingshot
-function landing(dx, dy) { // pull in board units; dy > 0 is toward the thrower
-  const y = Math.min(63, Math.round(dy * 1.9));
-  const x = Math.round(32 - (dx / dy) * (y + 20)); // the tee is 20 units short of row 0
-  return Math.max(0, Math.min(63, x)) * 64 + y;
-}
-function armThrow(el, done) {
-  const aim = el.querySelector('#aim'), ball = el.querySelector('#ball');
-  let from = null, pull = null;
-  const point = e => new DOMPoint(e.clientX, e.clientY).matrixTransform(el.getScreenCTM().inverse());
-  const reset = () => { from = pull = null; ball.removeAttribute('transform'); aim.removeAttribute('d'); };
-  el.onpointerdown = e => {
-    if (from) return;
-    from = point(e);
-    try { el.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
-  };
-  el.onpointermove = e => {
-    if (!from) return;
-    const p = point(e), dx = p.x - from.x, dy = p.y - from.y, len = Math.hypot(dx, dy) || 1, k = Math.min(1, 10 / len);
-    pull = { dx, dy };
-    ball.setAttribute('transform', `translate(${dx * k} ${dy * k})`);
-    aim.setAttribute('d', dy > 3 ? `M${PONG.tee.x} ${PONG.tee.y}l${-dx / len * 12} ${-dy / len * 12}` : '');
-  };
-  el.onpointerup = () => {
-    const p = pull;
-    reset();
-    if (p && p.dy > 3) { el.onpointerdown = null; done(landing(p.dx, p.dy)); }
-  };
-  el.onpointercancel = reset;
-}
-async function flyBall(el, { x, y, hit }) {
-  const ball = el.querySelector('#ball'), to = pongSpot(x, y), from = PONG.tee, time = calm ? 1 : 650, t0 = performance.now();
-  ball.innerHTML = '<circle r="2.4" class="ball"/>';
-  const dot = ball.firstChild;
-  let flying = true;
-  requestAnimationFrame(function step(now) {
-    if (!flying) return;
-    const t = Math.max(0, Math.min(1, (now - t0) / time)), lift = Math.sin(Math.PI * t);
-    dot.setAttribute('cx', from.x + (to.x - from.x) * t);
-    dot.setAttribute('cy', from.y + (to.y - from.y) * t - lift * 14);
-    dot.setAttribute('r', 2.4 + lift * 1.6);
-    requestAnimationFrame(step);
-  });
-  await pause(time); // a timer, not frames, so a hidden tab cannot get stuck
-  flying = false;
-  dot.setAttribute('cx', to.x); dot.setAttribute('cy', to.y); dot.setAttribute('r', 2.4);
-  ball.insertAdjacentHTML('beforeend', `<text x="${to.x}" y="${Math.max(10, to.y - 6)}" class="call">${hit >= 0 ? 'Sunk!' : 'Miss'}</text>`);
-  await pause(600);
-}
-
 // ---- arriving from a text
 function openLink() {
-  if (location.hash.length < 2) return home();
-  const hash = location.hash;
-  history.replaceState(null, '', location.pathname);
+  const hash = location.hash, kept = /^#\/([a-z0-9]{8})$/.exec(hash)?.[1];
+  if (kept && kept === current) return;
+  if (kept && Object.hasOwn(GAMES, load(kept)?.code)) return show(kept);
+  if (hash.length < 2 || kept) {
+    // Opened a game's own page without a game in the link: start one.
+    const code = location.pathname.slice(ROOT.pathname.length).split('/')[0];
+    return Object.hasOwn(GAMES, code) ? start(code) : home();
+  }
   let link;
   try { link = fromFragment(hash); } catch {
     return home('That game link is incomplete or damaged. Ask for it to be sent again.');
   }
-  const saved = load(link.id), what = merge(saved, link), { code, id, moves } = link;
+  const saved = load(link.id), what = merge(saved, link), { code, id, moves, from } = link;
   if (what === 'new') {
     // Whoever moved last sent this, so this phone is the other player.
-    const states = replay(GAMES[code], moves), them = states.at(-2).turn;
+    const states = statesOf(link, id), them = states.at(-2).turn;
     let seen = moves.length;
     while (seen > 0 && states[seen - 1].turn === them) seen--;
-    const g = { code, moves, seat: 1 - them, sent: moves.length, to: '' };
+    const g = { code, moves, seat: 1 - them, sent: moves.length, to: from, name: '' };
     save(id, g);
-    return show(id, seen, '', g);
+    return show(id, { seenUpTo: seen, g });
   }
   if (what === 'update') {
-    const g = { ...saved, moves, sent: moves.length };
+    const g = { ...saved, moves, sent: moves.length, to: from || saved.to };
     save(id, g);
-    return show(id, saved.moves.length, '', g);
+    return show(id, { seenUpTo: saved.moves.length, g });
   }
-  show(id, null, what === 'old' ? '' : 'That link does not match the moves saved on this phone, so it was ignored.');
+  show(id, { note: what === 'old' ? '' : 'That link does not match the moves saved on this phone, so it was ignored.' });
 }
 // ---- replies collected by the Android app
 window.volleyCheck = () => {
@@ -390,7 +540,7 @@ window.volleyCheck = () => {
   const changed = takeReplies(games, inbox, replay);
   for (const { id, ...g } of changed) save(id, g);
   const here = changed.find(g => g.id === current);
-  if (here) show(here.id, had.get(here.id));
+  if (here) show(here.id, { seenUpTo: had.get(here.id) });
   else if (current === null) home();
 };
 window.volleyBack = () => { if (current === null) return false; home(); return true; };
@@ -401,4 +551,4 @@ if (textMode) {
   addEventListener('hashchange', openLink);
   openLink();
 }
-if (!phone && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+if (!phone && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register(new URL('sw.js', ROOT));

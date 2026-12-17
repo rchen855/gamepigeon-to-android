@@ -13,7 +13,7 @@ const cellName = i => 'abcdefgh'[i % 8] + (8 - (i >> 3));
 const four = ({ s, legal }) => svg(70, 62, 'Four in a Row board', range(7).map(c => {
   const column = `<rect x="${c * 10}" y="0" width="10" height="62" class="hit"/>` + range(6).map(r => {
     const i = r * 7 + c, v = s.board[i], x = c * 10 + 5, y = r * 10 + 6;
-    return v === null ? `<circle cx="${x}" cy="${y}" r="4" class="hole"/>` : disc(x, y, 4, v, i === s.last ? 'last' : '');
+    return `<circle cx="${x}" cy="${y}" r="4" class="hole"/>` + (v === null ? '' : disc(x, y, 4, v, i === s.last ? 'last' : ''));
   }).join('');
   return tap(c, `Column ${c + 1}`, column, legal.includes(c));
 }).join(''));
@@ -77,11 +77,18 @@ function dots({ s, legal }) {
 function squares({ s, legal, seat, sel }, name, pieceName, piece) {
   const from = new Set(legal.map(m => m >> 6)), to = new Set(legal.filter(m => m >> 6 === sel).map(m => m & 63));
   const moved = s.last === null ? [] : [s.last >> 6, s.last & 63];
+  const at = i => { const v = seat === 1 ? 63 - i : i; return [v % 8 * 10, (v >> 3) * 10]; };
+  // Lets the stylesheet slide the piece that just moved in from where it was.
+  const slide = (i, art) => {
+    if (i !== moved[1]) return art;
+    const [a, b] = [at(moved[0]), at(i)];
+    return `<g class="slid" style="--dx:${a[0] - b[0]}px;--dy:${a[1] - b[1]}px">${art}</g>`;
+  };
   return svg(80, 80, `${name} board`, range(64).map(i => {
-    const v = seat === 1 ? 63 - i : i, x = v % 8 * 10, y = (v >> 3) * 10, p = s.board[i];
+    const [x, y] = at(i), p = s.board[i];
     const shade = (i % 8 + (i >> 3)) % 2 ? 'dark' : 'light';
     const shape = `<rect x="${x}" y="${y}" width="10" height="10" class="${shade} ${moved.includes(i) ? 'moved' : ''} ${i === sel ? 'sel' : ''}"/>`
-      + (p ? piece(p, x + 5, y + 5, i) : '')
+      + (p ? slide(i, piece(p, x + 5, y + 5, i)) : '')
       + (to.has(i) ? `<circle cx="${x + 5}" cy="${y + 5}" r="${p ? 4.5 : 1.4}" class="${p ? 'ring' : 'hint'}"/>` : '');
     return tap(i, cellName(i) + (p ? `, ${pieceName(p)}` : ''), shape, from.has(i) || to.has(i));
   }).join(''));

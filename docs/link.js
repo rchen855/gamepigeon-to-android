@@ -1,10 +1,11 @@
-// A whole game fits in a link:  #1/<game>/<id>/<moves>/<check>
+// A whole game fits in a link:  #1/<game>/<id>/<moves>[/<number>]/<check>
 // It sits after '#', which browsers never send to the server, so the host of
 // this page cannot see anyone's games.
-import { GAMES, replay } from './games.js';
+import { GAMES, replay, seedOf } from './games.js';
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
-const MAX_MOVES = 2000;
+// Longer than any real game. Shots take the most work to replay, so fewer of those.
+const MAX_MOVES = { 1: 2500, 2: 2000, 3: 800 };
 
 export const encodeMoves = (moves, width) => moves.map(m => {
   let out = '';
@@ -35,20 +36,28 @@ export function checksum(text) {
   return (h % 36 ** 4).toString(36).padStart(4, '0');
 }
 
-export function toFragment({ code, id, moves }) {
-  const body = `1/${code}/${id}/${encodeMoves(moves, GAMES[code].width)}`;
+// <number> is the sender's own phone number, if they gave it, so the other phone
+// can reply to the same conversation in one tap. '+' is written as 'p'.
+export function cleanNumber(text) {
+  const n = text.replace(/[^+\d]/g, '');
+  return /^\+?\d{5,15}$/.test(n) ? n : '';
+}
+
+export function toFragment({ code, id, moves, from = '' }) {
+  const number = cleanNumber(from).replace('+', 'p');
+  const body = `1/${code}/${id}/${encodeMoves(moves, GAMES[code].width)}${number && `/${number}`}`;
   return `#${body}/${checksum(body)}`;
 }
 
-// Returns { code, id, moves } or throws. Every move is checked against the rules.
+// Returns { code, id, moves, from } or throws. Every move is checked against the rules.
 export function fromFragment(hash) {
-  const m = /^#(1\/([a-z0-9]{2})\/([a-z0-9]{8})\/([\w-]+))\/([a-z0-9]{4})$/.exec(hash);
+  const m = /^#(1\/([a-z0-9]{2})\/([a-z0-9]{8})\/([\w-]+)(?:\/(p?\d{5,15}))?)\/([a-z0-9]{4})$/.exec(hash);
   if (!m || !Object.hasOwn(GAMES, m[2])) throw new Error('not a game link');
-  if (checksum(m[1]) !== m[5]) throw new Error('damaged link');
+  if (checksum(m[1]) !== m[6]) throw new Error('damaged link');
   const game = GAMES[m[2]], moves = decodeMoves(m[4], game.width);
-  if (moves.length > MAX_MOVES) throw new Error('too long');
-  replay(game, moves);
-  return { code: m[2], id: m[3], moves };
+  if (moves.length > MAX_MOVES[game.width]) throw new Error('too long');
+  replay(game, moves, seedOf(m[3]));
+  return { code: m[2], id: m[3], moves, from: (m[5] ?? '').replace('p', '+') };
 }
 
 export function newId() {

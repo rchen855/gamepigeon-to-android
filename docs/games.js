@@ -3,11 +3,18 @@
 //
 // Each game provides:
 //   width          characters used to encode one move in a link
-//   init()         starting state: { turn: 0|1, winner: null|0|1|'draw', ... }
-//   legal(state)   array of legal moves (integers), or null when any
-//                  integer in range is legal (Cup Pong)
+//   init(seed)     starting state: { turn: 0|1, winner: null|0|1|'draw', ... }
+//   legal(state)   array of legal moves (integers), or null when there are too many
+//                  to list (aiming games); then check(state, m), if any, decides
 //   apply(state,m) next state; assumes m is legal
+//   undo           true, false, or a function of the state before the move
+// The seed comes from the game's id, so both phones deal the same cards.
 // Use play() rather than apply() for anything that came from a link.
+
+import {
+  eightBall, nineBall, knockout, paintball, shuffleboard, golf, tanks, archery, darts, basketball,
+} from './rules-action.js';
+import { seaBattle, filler, crazy8, wordHunt, anagrams, wordBites, twenty } from './rules-more.js';
 
 const other = p => 1 - p;
 const range = n => Array.from({ length: n }, (_, i) => i);
@@ -336,18 +343,38 @@ const pong = {
 };
 
 // Keys appear in links, so never rename or reuse one.
-export const GAMES = { cp: pong, c4: four, ch: chess, ck: checkers, rv: reversi, db: dots, mc: mancala, gm: gomoku };
+export const GAMES = {
+  cp: pong, c4: four, ch: chess, ck: checkers, rv: reversi, db: dots, mc: mancala, gm: gomoku,
+  p8: eightBall, p9: nineBall, ko: knockout, pb: paintball, sb: shuffleboard, gf: golf, tk: tanks, ar: archery, dt: darts, bb: basketball,
+  bs: seaBattle, fl: filler, c8: crazy8, wh: wordHunt, an: anagrams, wb: wordBites, tq: twenty,
+};
+
+// Turns a game's id into the number its cards, terrain or letters are dealt from.
+export function seedOf(id) {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619) >>> 0;
+  return h % 1000003;
+}
+export const canUndo = (game, before) => typeof game.undo === 'function' ? game.undo(before) : game.undo;
 
 export function play(game, state, move) {
   if (state.winner !== null) throw new Error('game is over');
   const legal = game.legal(state);
-  const ok = Number.isInteger(move) && move >= 0 && move < 64 ** game.width && (legal === null || legal.includes(move));
+  const ok = Number.isInteger(move) && move >= 0 && move < 64 ** game.width && (legal === null ? game.check?.(state, move) ?? true : legal.includes(move));
   if (!ok) throw new Error('illegal move');
   return game.apply(state, move);
 }
-// Every state from the start to the end of the move list.
-export function replay(game, moves) {
-  const states = [game.init()];
-  for (const m of moves) states.push(play(game, states.at(-1), m));
+// Every state from the start to the end of the move list. The last run of each game
+// is kept, because working out a long pool match again takes a phone a while.
+const known = new Map();
+export function replay(game, moves, seed = 0) {
+  const key = `${game.name}/${seed}`, last = known.get(key);
+  let same = 0;
+  if (last) while (same < moves.length && same < last.moves.length && moves[same] === last.moves[same]) same++;
+  const states = last ? last.states.slice(0, same + 1) : [game.init(seed)];
+  for (const m of moves.slice(same)) states.push(play(game, states.at(-1), m));
+  known.delete(key);
+  known.set(key, { moves: moves.slice(), states: states.slice() });
+  if (known.size > 40) known.delete(known.keys().next().value);
   return states;
 }

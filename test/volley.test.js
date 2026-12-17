@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GAMES, replay, play, chessFromFen, CUPS } from '../docs/games.js';
+import { GAMES, replay, play, chessFromFen, CUPS, seedOf } from '../docs/games.js';
 import { toFragment, fromFragment, merge, messageText, smsHref, checksum } from '../docs/link.js';
 
-const end = (code, moves) => replay(GAMES[code], moves).at(-1);
+const end = (code, moves, seed) => replay(GAMES[code], moves, seed).at(-1);
 const perft = (s, d) => d === 0 ? 1 : GAMES.ch.legal(s).reduce((n, m) => n + perft(GAMES.ch.apply(s, m), d - 1), 0);
 const at = n => 'abcdefgh'.indexOf(n[0]) + (8 - n[1]) * 8;
 const uci = list => list.split(' ').map(m => at(m.slice(0, 2)) * 64 + at(m.slice(2)));
@@ -63,16 +63,20 @@ const rng = seed => () => (seed = Math.imul(seed ^ (seed >>> 15), 0x2c1b3c6d) + 
 test('random full games of every kind survive the trip through a link', () => {
   for (const [code, g] of Object.entries(GAMES)) for (let seed = 1; seed <= 12; seed++) {
     const r = rng(seed * 7919), moves = [];
-    let s = g.init();
+    const id = `abcd${1000 + seed}`;
+    let s = g.init(seedOf(id));
     while (s.winner === null && moves.length < 600) {
       const legal = g.legal(s);
       assert.ok(legal === null || legal.length, `${code}: player to move always has a move`);
-      const m = legal ? legal[Math.floor(r() * legal.length)] : Math.floor(r() * 4096);
+      let m, tries = 0;
+      do m = legal ? legal[Math.floor(r() * legal.length)] : Math.floor(r() * (s.place ? 4096 : 64 ** g.width));
+      while (!legal && g.check && !g.check(s, m) && ++tries < 500);
+      if (code === 'bb' && s.shots === 60) m = 4095; // out of shots: only the buzzer is left
       moves.push(m); s = play(g, s, m);
     }
-    const back = fromFragment(toFragment({ code, id: 'abcd1234', moves }));
+    const back = fromFragment(toFragment({ code, id, moves }));
     assert.deepEqual(back.moves, moves);
-    assert.deepEqual(end(code, back.moves), s);
+    assert.deepEqual(end(code, back.moves, seedOf(id)), s);
   }
 });
 test('cut, altered or cheating links are refused', () => {
@@ -83,6 +87,35 @@ test('cut, altered or cheating links are refused', () => {
   assert.throws(() => fromFragment(`#${forged}/${checksum(forged)}`), /illegal/);
   assert.throws(() => fromFragment('#1/__/abcd1234/DD/0000'));
 });
+test('replaying from memory gives exactly what replaying from scratch gives', () => {
+  for (const [code, g] of Object.entries(GAMES)) {
+    const r = rng(99), seed = 4242, moves = [];
+    let s = g.init(seed);
+    while (s.winner === null && moves.length < 60) {
+      const legal = g.legal(s);
+      let m;
+      do m = legal ? legal[Math.floor(r() * legal.length)] : Math.floor(r() * (s.place ? 4096 : 64 ** g.width)); while (!legal && g.check && !g.check(s, m));
+      moves.push(m); s = play(g, s, m);
+    }
+    const frozen = JSON.stringify(s);
+    for (const n of [moves.length, 3, moves.length, 0, moves.length - 1, moves.length]) replay(g, moves.slice(0, n), seed).push('junk');
+    let fresh = g.init(seed);
+    for (const m of moves) fresh = g.apply(fresh, m);
+    assert.equal(JSON.stringify(replay(g, moves, seed).at(-1)), frozen, code);
+    assert.equal(JSON.stringify(fresh), frozen, `${code}: a rule changed an earlier state`);
+  }
+});
+test('junk with a valid checksum is refused quickly, never with a hang', () => {
+  const r = rng(5), abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_', t0 = Date.now();
+  for (let i = 0; i < 4000; i++) {
+    const code = Object.keys(GAMES)[i % 25], n = 1 + Math.floor(r() * 400);
+    const body = `1/${code}/abcd1234/${Array.from({ length: n }, () => abc[Math.floor(r() * 64)]).join('')}`;
+    try { const l = fromFragment(`#${body}/${checksum(body)}`); assert.ok(l.moves.length); } catch (e) { assert.ok(!(e instanceof TypeError || e instanceof RangeError), `${code}: ${e.stack}`); }
+  }
+  const body = `1/p8/abcd1234/${'ABC'.repeat(5000)}`;
+  assert.throws(() => fromFragment(`#${body}/${checksum(body)}`), /too long/);
+  assert.ok(Date.now() - t0 < 60000);
+});
 test('merge handles old, new and conflicting links', () => {
   const g = moves => ({ code: 'c4', moves });
   assert.equal(merge(null, g([1])), 'new');
@@ -91,7 +124,7 @@ test('merge handles old, new and conflicting links', () => {
   assert.equal(merge(g([1, 2]), g([1, 3])), 'conflict');
 });
 test('a typical turn fits in one SMS and the sms link is well formed', () => {
-  const url = 'https://example.github.io/gamepigeon-to-android/' + toFragment({ code: 'c4', id: 'abcd1234', moves: [3, 3, 4, 4, 5] });
+  const url = 'https://example.github.io/gamepigeon-to-android/c4/' + toFragment({ code: 'c4', id: 'abcd1234', moves: [3, 3, 4, 4, 5], from: '+1 (555) 010-1234' });
   const text = messageText('Four in a Row', url, false);
   assert.ok(text.length <= 160, String(text.length));
   assert.match(text, /^[\x20-\x7e]+$/);
@@ -99,4 +132,10 @@ test('a typical turn fits in one SMS and the sms link is well formed', () => {
   assert.ok(href.startsWith('sms:5550101234?body='));
   assert.equal(decodeURIComponent(href.split('body=')[1]), text);
   assert.ok(smsHref('', text, true).startsWith('sms:&body='));
+});
+test('the sender\'s number survives the link and junk is left out', () => {
+  const link = from => fromFragment(toFragment({ code: 'c4', id: 'abcd1234', moves: [3], from }));
+  assert.equal(link('+1 (555) 010-1234').from, '+15550101234');
+  assert.equal(link('555 010 1234').from, '5550101234');
+  for (const junk of ['', '12', 'sam', '1'.repeat(16), '5+5501']) assert.equal(link(junk).from, '');
 });

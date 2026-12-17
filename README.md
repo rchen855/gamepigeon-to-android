@@ -13,7 +13,7 @@ There are two ways to play:
 |---|---|---|
 | Hosting | None | Any static host |
 | What the iPhone needs | Nothing. They reply to a text | A browser |
-| Games | Four in a Row, Checkers, Reversi, Mancala | Those, plus Cup Pong, Chess, Dots & Boxes, Gomoku |
+| Games | Four in a Row, Checkers, Reversi, Mancala | All 25 |
 
 ## Android app
 
@@ -53,12 +53,24 @@ playing, and only until it has checked them for a move.
 ## Website: how a turn works
 
 1. Open Volley, pick a game, make your move.
-2. Tap **Send in Messages**. Google Messages opens with the text already written.
-   Press send.
-3. Your friend taps the link, watches your move, plays theirs, and sends it back.
-   They need nothing installed.
+2. Choose your friend, add your own number once, and tap **Send**. Google Messages
+   opens with the text already written. Press send.
+3. The link is meant to show in the chat as a card with that game's name and picture.
+   Your friend taps it, watches your move and plays theirs.
+4. They tap **Send**. Because your number came in the link, their Messages opens on
+   your conversation with the reply ready.
 
-Games: Cup Pong, Four in a Row, Chess, Checkers, Reversi, Dots & Boxes, Mancala, Gomoku.
+Your number is optional. It sits in the part of the link browsers do not send to the
+web server, but anyone the link is forwarded to can read it.
+
+The games:
+
+- **Aim and shoot:** 8 Ball, 9 Ball, Cup Pong, Darts, Archery, Basketball, Mini Golf, Tanks, Knockout, Shuffleboard, Paintball
+- **Words and cards:** Word Hunt, Anagrams, Word Bites, 20 Questions, Crazy 8
+- **Boards:** Chess, Checkers, Reversi, Four in a Row, Mancala, Dots & Boxes, Sea Battle, Filler, Gomoku
+
+These are new versions written for Volley. The rules follow the familiar games, but
+details such as physics, scoring and timing will differ from GamePigeon's.
 
 ## Put the website online
 
@@ -75,27 +87,47 @@ Hosting elsewhere? Change the `og:image` address in `docs/index.html`.
 ## Develop
 
 ```
-npm start    # http://localhost:8123
-npm test
+npm start           # http://localhost:8123
+npm test            # rules, links and text replies
+npm run playtest    # a robot plays through the real screens
 ```
 
 | File | Job |
 |---|---|
-| `docs/games.js` | Rules. No screen code, fully deterministic |
+| `docs/games.js` | List of games, and the rules of the first eight |
+| `docs/rules-action.js`, `rules-more.js` | Rules of the rest |
+| `docs/play-action.js`, `play-more.js` | Their screens and controls |
+| `docs/fx.js` | Sound, animation and aiming |
+| `docs/words.txt` | Words of 3 to 10 letters from ENABLE, a public-domain list |
 | `docs/link.js` | Packs a game into a link, checks links that arrive |
-| `docs/boards.js` | Draws boards |
+| `docs/boards.js` | Draws the first eight boards |
 | `docs/text.js` | Draws boards as text, reads replies |
 | `docs/app.js` | Screens, saved games, sending |
 | `android/` | The app: shows `docs/` and talks to Google Messages |
 
-To add a game, add it to `GAMES` in `games.js` and draw it in `boards.js`, then give
-it a line in `HOW` and `DEMO` in `app.js`. Don't change the rules or key of a game
-people are already playing: old links are replayed through the current rules.
+The cards are made by `python tools/cards.py`: open http://localhost:8124/cards and wait
+for "Done". Run it again after changing a board or `docs/index.html`. If you host
+somewhere else, give it the address: `python tools/cards.py https://your.site/`.
+
+For the robot, open http://localhost:8125/robot, run `robot()` in the browser console, and
+read `robotReport` when it is finished. `robot(['p8'], 100)` plays one game for longer.
+
+To add a game: write its rules and list it in `GAMES` (`games.js`), draw it in one of the
+`play-` files, put it on a shelf in `app.js`, and add it to `NAMES` in `tools/cards.py`
+and `GAME_PAGES` in `sw.js`.
+
+Two rules for rules:
+
+- Both phones replay every move and must agree exactly. Use only `+ - * /` and
+  `Math.sqrt` in physics, and take randomness from the seed. `npm test` checks this.
+- Once people are playing, don't change a game's rules or its two-letter code. Links
+  are replayed through the current rules.
 
 ## Limits
 
-- Both players have to trust each other a little. Illegal moves are refused, but
-  someone determined could forge a perfect Cup Pong throw.
-- Games with secrets, such as Sea Battle, would need extra work, because the link
-  contains everything.
+- Both players have to trust each other a little. Illegal moves are refused, but the
+  link holds everything, so someone determined could read a hidden fleet or fake a
+  perfect shot or a high word score.
+- Long matches make long links. Without RCS, a long game of pool can take several
+  SMS parts per turn.
 - Saved games live in the browser. If you clear it, reopen the latest link.

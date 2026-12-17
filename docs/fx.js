@@ -1,0 +1,138 @@
+// Sound, motion and the two aiming controls shared by the action games.
+export const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+export const pause = ms => new Promise(r => setTimeout(r, ms));
+// Resolves on the next screen frame, or soon after if the page is hidden and
+// frames have stopped, so nothing can hang.
+const frame = () => new Promise(r => { requestAnimationFrame(r); setTimeout(r, 60); });
+
+// Calls draw(0 .. count-1) at the pace the shot was worked out, sped up if it is long.
+export async function playback(count, draw, { speed = 2, most = 4 } = {}) {
+  if (!count) return;
+  if (calm) return draw(count - 1);
+  const t0 = performance.now(), pace = Math.max(speed, count / (most * 60));
+  for (let i = -1; i < count - 1;) {
+    const now = Math.min(count - 1, Math.floor((performance.now() - t0) / 16.7 * pace));
+    if (now > i) draw(i = now);
+    if (i < count - 1) await frame();
+  }
+}
+
+const MUTE = 'volley-mute';
+export const muted = () => { try { return localStorage.getItem(MUTE) === '1'; } catch { return false; } };
+export const setMuted = on => { try { localStorage.setItem(MUTE, on ? '1' : '0'); } catch { /* not saved */ } };
+let audio = null;
+const NOTES = {
+  tap: [[520, 0]], click: [[900, 0]], throw: [[300, 0]], boom: [[110, 0], [70, .06]], bad: [[200, 0], [150, .09]],
+  sunk: [[660, 0], [990, .08]], win: [[523, 0], [659, .12], [784, .24], [1047, .36]], lose: [[392, 0], [330, .16], [262, .32]],
+};
+export function sound(name) {
+  if (!name || muted()) return;
+  try {
+    audio ??= new AudioContext();
+    if (audio.state !== 'running') audio.resume(); // allowed only once the player has tapped
+    for (const [pitch, wait] of NOTES[name]) {
+      const tone = audio.createOscillator(), volume = audio.createGain(), at = audio.currentTime + wait;
+      tone.type = 'triangle';
+      tone.frequency.value = pitch;
+      volume.gain.setValueAtTime(.12, at);
+      volume.gain.exponentialRampToValueAtTime(.001, at + .16);
+      tone.connect(volume).connect(audio.destination);
+      tone.start(at);
+      tone.stop(at + .17);
+    }
+  } catch { /* no sound on this browser */ }
+  if (['tap', 'sunk', 'win', 'boom'].includes(name)) navigator.vibrate?.(name === 'tap' ? 10 : 30); // Android only
+}
+export function celebrate() {
+  if (calm) return;
+  const box = document.createElement('div');
+  box.className = 'confetti';
+  for (let i = 0; i < 50; i++) {
+    const bit = document.createElement('i');
+    bit.style.cssText = `left:${Math.random() * 100}%;animation-delay:${Math.random() * .5}s;animation-duration:${1.6 + Math.random()}s;background:var(--${['p0', 'p1', 'gold', 'cream'][i % 4]})`;
+    box.append(bit);
+  }
+  document.body.append(box);
+  setTimeout(() => box.remove(), 3200);
+}
+
+// ---- aiming. Positions are in the drawing's own units.
+const pointIn = svg => e => {
+  const m = svg.getScreenCTM();
+  return m ? new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse()) : null;
+};
+const hold = (svg, e) => { try { svg.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ } };
+
+// Pull back anywhere and let go. show(pull) draws the aim, or clears it when null;
+// fire(pull) shoots. Letting go near the start cancels.
+export function sling(el, { max, min = 3, show, fire, start = { dx: 0, dy: 1 } }) {
+  const svg = el.querySelector('svg'), point = pointIn(svg), meter = document.createElement('div');
+  meter.className = 'power';
+  meter.innerHTML = '<i></i>';
+  el.append(meter);
+  let id = null, from = null, pull = null, keys = null, done = false;
+  const set = p => {
+    pull = p && p.len >= min ? p : null;
+    meter.classList.toggle('on', !!pull);
+    meter.firstChild.style.height = `${pull ? pull.power * 100 : 0}%`;
+    show(pull);
+  };
+  const make = (dx, dy) => { const len = Math.hypot(dx, dy); return { dx, dy, len, power: Math.min(1, len / max) }; };
+  const shoot = () => { const p = pull; set(null); if (p && !done) { done = true; fire(p); } };
+  svg.style.touchAction = 'none';
+  svg.onpointerdown = e => { if (id !== null || done) return; from = point(e); if (!from) return; id = e.pointerId; keys = null; hold(svg, e); };
+  svg.onpointermove = e => { if (e.pointerId !== id) return; const p = point(e); if (p) set(make(p.x - from.x, p.y - from.y)); };
+  svg.onpointerup = e => { if (e.pointerId !== id) return; id = null; shoot(); };
+  svg.onpointercancel = e => { if (e.pointerId !== id) return; id = null; set(null); };
+  // Arrow keys turn the shot and change its power, Enter shoots.
+  svg.tabIndex = 0;
+  svg.setAttribute('role', 'application');
+  svg.onkeydown = e => {
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter', ' ', 'Escape'].includes(e.key) || done) return;
+    e.preventDefault();
+    if (e.key === 'Escape') { keys = null; return set(null); }
+    if (e.key === 'Enter' || e.key === ' ') return shoot();
+    keys ??= { turn: Math.atan2(start.dy, start.dx), len: max / 2 };
+    const fine = e.shiftKey ? .2 : 1;
+    if (e.key === 'ArrowLeft') keys.turn -= .05 * fine;
+    if (e.key === 'ArrowRight') keys.turn += .05 * fine;
+    if (e.key === 'ArrowUp') keys.len = Math.min(max, keys.len + max * .05 * fine);
+    if (e.key === 'ArrowDown') keys.len = Math.max(min, keys.len - max * .05 * fine);
+    set(make(Math.cos(keys.turn) * keys.len, Math.sin(keys.turn) * keys.len));
+  };
+}
+
+// Press and hold: a sight floats above the finger and drifts. Let go to shoot.
+export function steady(el, { w, h, lift, sway, show, fire }) {
+  const svg = el.querySelector('svg'), point = pointIn(svg), t0 = performance.now();
+  let id = null, at = null, done = false;
+  const now = () => {
+    const t = (performance.now() - t0) / 1000;
+    return {
+      x: Math.max(0, Math.min(w - 1, at.x + (Math.sin(t * 2.3) + Math.sin(t * 3.7) * .6) * sway)),
+      y: Math.max(0, Math.min(h - 1, at.y + (Math.cos(t * 1.9) + Math.sin(t * 4.1) * .6) * sway)),
+    };
+  };
+  const follow = async () => { while (at && !done && svg.isConnected) { show(now()); await frame(); } };
+  const place = e => { const p = point(e); if (p) at = { x: p.x, y: p.y - lift }; };
+  const stop = () => { id = null; at = null; show(null); };
+  const shoot = () => { if (!at || done) return; const p = now(); done = true; stop(); fire(p); };
+  svg.style.touchAction = 'none';
+  svg.onpointerdown = e => { if (id !== null || done) return; const idle = !at; place(e); if (!at) return; id = e.pointerId; hold(svg, e); if (idle) follow(); };
+  svg.onpointermove = e => { if (e.pointerId === id) place(e); };
+  svg.onpointerup = e => { if (e.pointerId === id) shoot(); };
+  svg.onpointercancel = e => { if (e.pointerId === id) stop(); };
+  svg.tabIndex = 0;
+  svg.setAttribute('role', 'application');
+  svg.onkeydown = e => {
+    const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (done || (!step && e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Escape')) return;
+    e.preventDefault();
+    if (e.key === 'Escape') return stop();
+    if (!step) return shoot();
+    const idle = !at;
+    at ??= { x: w / 2, y: h / 2 };
+    at.x += step[0] * w / 60; at.y += step[1] * h / 60;
+    if (idle) follow();
+  };
+}

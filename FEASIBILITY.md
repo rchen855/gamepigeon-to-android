@@ -134,7 +134,8 @@ link, which every messaging app can carry.
 - The link holds the list of moves. The receiving phone replays them through the
   same rules and rejects anything illegal.
 - The moves sit after `#`, which browsers do not send to the web server.
-- Typical turns fit in one 160-character SMS, so it works without RCS.
+- Early turns fit in one 160-character SMS. Long matches and word games take a few
+  parts, so it works without RCS but is better with it.
 
 OpenPigeon's code was read for research only. Its licence forbids using it in a
 competing app, so nothing from it, or from GamePigeon, is used here.
