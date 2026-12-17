@@ -73,6 +73,23 @@ test('8 ball rules', () => {
   assert.deepEqual([placed.place, placed.turn], [false, 1]);
   assert.ok(up);
 });
+test('pool: the warning before a shot matches the foul after it', () => {
+  for (const g of [A.eightBall, A.nineBall]) for (let seed = 1; seed < 25; seed++) {
+    const r = rng(seed);
+    let s = { ...g.init(seed), ...(g === A.eightBall && seed % 2 ? { groups: ['solid', 'stripe'] } : {}) };
+    for (let n = 0; n < 12 && s.winner === null; n++) {
+      if (s.place) s = play(g, s, A.nearestSpot(s, r() * 50, r() * 100)); // always a legal spot
+      const m = shot(r() - .5, r() - .5, .3 + r() * .7), { first, sunk } = A.poolShot(s, m), next = play(g, s, m);
+      if (first !== null && !sunk.includes(0)) assert.equal(next.foul, g.wrongFirst(s, first));
+      s = next;
+    }
+  }
+  const s = table([[0, 25, 80], [1, 10, 10], [9, 30, 10], [8, 40, 40]], { groups: ['solid', 'stripe'] });
+  assert.deepEqual([1, 9, 8].map(n => !!A.eightBall.wrongFirst(s, n)), [false, true, true]);
+  assert.deepEqual([1, 9, 8].map(n => !!A.eightBall.wrongFirst({ ...s, groups: null }, n)), [false, false, true]);
+  s.balls[1] = null;
+  assert.deepEqual([9, 8].map(n => !!A.eightBall.wrongFirst(s, n)), [true, false]);
+});
 test('8 ball: the break spreads the rack', () => {
   for (let seed = 1; seed < 20; seed++) {
     const s0 = A.eightBall.init(seed), s = play(A.eightBall, s0, shot(.02, -1, 1));

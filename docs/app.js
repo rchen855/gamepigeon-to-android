@@ -380,7 +380,7 @@ async function show(id, { seenUpTo = null, note = '', g = load(id), push = false
     save(id, g);
     const next = state();
     if (!ui.seconds) for (const k of Object.keys(local)) delete local[k];
-    if (ui.animate && (list.length === 1 || ui.batch)) {
+    if (ui.animate && (list.length === 1 || ui.batch || ui.together)) {
       setBusy(true);
       $('.actions').inert = true;
       try { await ui.animate(box, list.length > 1 ? view(added.at(-2), false) : fromView, next, list.at(-1)); } catch (e) { console.error(e); } // a drawing slip must not lose the turn

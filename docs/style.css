@@ -248,3 +248,8 @@ nav h1 { text-align: center; line-height: 1.2; } nav h1 small { display: block; 
 .shout { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); z-index: 4; padding: .5rem 1.1rem; border-radius: 12px; background: var(--cream); color: var(--ink); font-size: 1.4rem; white-space: nowrap; box-shadow: 0 6px 20px #0006; pointer-events: none; }
 svg .won { stroke: #fff; stroke-width: 1.2; }
 svg .lifted { pointer-events: none; filter: drop-shadow(0 1px 1px #0008); }
+
+/* pool: a ball that would be a foul to hit, and the cue ball in hand */
+svg .cross-edge, svg .cross-mark { fill: none; stroke-linecap: round; pointer-events: none; } svg .cross-edge { stroke: #fff; stroke-width: 1.5; } svg .cross-mark { stroke: #e0231b; stroke-width: .85; }
+svg .ghost-ball.bad { stroke: #ff6a5c; fill: #ff6a5c40; }
+svg .in-hand { fill: #f4c95d30; stroke: var(--gold); stroke-width: .4; stroke-dasharray: 1.2 .8; pointer-events: none; }

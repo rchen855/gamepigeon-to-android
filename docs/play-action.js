@@ -55,11 +55,14 @@ const ball = (b, n) => {
     + (n > 8 ? `<rect x="-1.25" y="-.65" width="2.5" height="1.3" rx=".4" fill="${color}"/>` : '')
     + (n ? `<circle r=".72" fill="#fff"/><text y=".4" class="num">${n}</text>` : '') + '</g>';
 };
-function drawPool({ s, mine }) {
+// After a foul the cue ball sits here until the shot is played, and can be moved as
+// often as you like. It starts where it was left, or behind the line if it was potted.
+const inHand = (s, local) => local.spot ??= R.nearestSpot(s, s.balls[0]?.x ?? 25, s.balls[0]?.y ?? 75);
+function drawPool({ s, mine, local }) {
+  const balls = mine && s.place ? s.balls.map((b, n) => n ? b : R.poolSpot(inHand(s, local))) : s.balls;
   const holes = R.POOL.pockets.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="2.6" class="hole"/>`).join('');
   return svg('-4 -4 58 108', 'Pool table', `<rect x="-4" y="-4" width="58" height="108" rx="3" class="wood"/><rect width="50" height="100" class="cloth"/>
-    <path d="M0 75H50" class="mid"/>${holes}${aimLine}<g class="discs">${s.balls.map((b, n) => b ? ball(b, n) : '').join('')}</g>`)
-    + (mine && s.place ? '<p class="hint-line">Tap the table to place the cue ball.</p>' : '');
+    <path d="M0 75H50" class="mid"/>${holes}${aimLine}<g class="discs">${balls.map((b, n) => b ? ball(b, n) : '').join('')}</g><g class="over"></g>`);
 }
 // Where the cue ball first touches something, for the aiming line.
 function firstTouch(balls, x, y) {
@@ -70,44 +73,55 @@ function firstTouch(balls, x, y) {
     const dx = b.x - c.x, dy = b.y - c.y, along = dx * x + dy * y, off2 = dx * dx + dy * dy - along * along;
     if (along <= 0 || off2 >= gap * gap) return;
     const d = along - Math.sqrt(gap * gap - off2);
-    if (d < best) { best = d; hit = b; }
+    if (d < best) { best = d; hit = { n, x: b.x, y: b.y }; }
   });
   const wall = (p, v, hi) => v > 0 ? (hi - R.POOL.r - p) / v : v < 0 ? (R.POOL.r - p) / v : Infinity;
   const edge = Math.max(0, Math.min(wall(c.x, x, 50), wall(c.y, y, 100)));
   return edge < best ? { d: edge, hit: null } : { d: best, hit };
 }
 const pool = {
+  together: true, // placing the cue ball and the shot are sent as one turn
   draw: drawPool,
   arm(el, { s, local }, api) {
-    const root = el.querySelector('svg'), aim = el.querySelector('.aiming');
-    if (s.place) {
-      root.style.cursor = 'pointer';
-      root.onclick = e => {
-        const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(root.getScreenCTM().inverse());
-        const unit = (v, span) => Math.max(0, Math.min(63, Math.round((v - 2) * 63 / span)));
-        const m = unit(p.x, 46) * 64 + unit(p.y, 96);
-        if (api.game.check(s, m)) api.commit(m);
-        else api.toast('Too close to another ball. Try a clear spot.', true);
-      };
-      return;
-    }
-    let power = 0;
-    const c = s.balls[0];
+    const aim = el.querySelector('.aiming'), over = el.querySelector('.over'), cue = el.querySelector('[data-d="0"]');
+    let power = 0, grip = null;
+    const c = s.place ? R.poolSpot(inHand(s, local)) : s.balls[0], balls = s.balls.map((b, n) => n ? b : c);
     local.aim ??= { x: 0, y: -1 };
     const show = () => {
       // Draw exactly the direction that will be sent, not the raw finger angle.
-      const { x, y } = R.unpackShot(R.packShot(local.aim.x, local.aim.y, 1)), { d, hit } = firstTouch(s.balls, x, y), gx = c.x + x * d, gy = c.y + y * d;
+      const { x, y } = R.unpackShot(R.packShot(local.aim.x, local.aim.y, 1)), { d, hit } = firstTouch(balls, x, y), gx = c.x + x * d, gy = c.y + y * d, wrong = hit && api.game.wrongFirst(s, hit.n);
       let after = '';
-      if (hit) {
+      if (hit && !wrong) {
         const nx = (hit.x - gx) / (2 * R.POOL.r), ny = (hit.y - gy) / (2 * R.POOL.r);
         after = `<path d="M${n2(hit.x)} ${n2(hit.y)}l${n2(nx * 9)} ${n2(ny * 9)}" class="after"/>`;
       }
       const back = 2 + power * 11;
-      aim.innerHTML = `<path d="M${n2(c.x)} ${n2(c.y)}L${n2(gx)} ${n2(gy)}" class="guide"/><circle cx="${n2(gx)}" cy="${n2(gy)}" r="1.35" class="ghost-ball"/>${after}
+      aim.innerHTML = `<path d="M${n2(c.x)} ${n2(c.y)}L${n2(gx)} ${n2(gy)}" class="guide"/><circle cx="${n2(gx)}" cy="${n2(gy)}" r="1.35" class="ghost-ball ${wrong ? 'bad' : ''}"/>${after}
         <path d="M${n2(c.x - x * back)} ${n2(c.y - y * back)}l${n2(-x * 30)} ${n2(-y * 30)}" class="stick"/>`;
+      const cross = wrong ? `M${n2(hit.x - 1.5)} ${n2(hit.y - 1.5)}l3 3m0 -3l-3 3` : '';
+      over.innerHTML = (cross && `<path d="${cross}" class="cross-edge"/><path d="${cross}" class="cross-mark"/>`)
+        + (s.place ? `<circle cx="${n2(c.x)}" cy="${n2(c.y)}" r="${grip ? 4.2 : 2.6}" class="in-hand"/>` : '');
     };
-    aimAround(el, c, local.aim, v => { local.aim = v; show(); });
-    powerBar(el, p => { power = p; show(); }, p => api.commit(R.packShot(local.aim.x, local.aim.y, Math.max(p, 1 / 63))));
+    aimAround(el, c, local.aim, v => { local.aim = v; show(); }, s.place ? {
+      grab(p) { // a finger-sized area around the ball picks it up
+        grip = Math.hypot(p.x - c.x, p.y - c.y) < 5 ? { x: c.x - p.x, y: c.y - p.y } : null;
+        if (grip) show();
+        return grip;
+      },
+      drag(p) {
+        const spot = R.nearestSpot(s, p.x + grip.x, p.y + grip.y);
+        if (spot === local.spot) return;
+        local.spot = spot;
+        Object.assign(c, R.poolSpot(spot));
+        cue.setAttribute('transform', `translate(${n2(c.x)} ${n2(c.y)})`);
+        show();
+      },
+      drop() { if (grip) { grip = null; sound('click'); show(); } },
+    } : {});
+    powerBar(el, p => { power = p; show(); }, p => {
+      const shot = R.packShot(local.aim.x, local.aim.y, Math.max(p, 1 / 63));
+      api.commit(s.place ? [local.spot, shot] : shot); // the placing goes along with the shot
+    });
     show();
   },
   async animate(el, { s }, to, m) {
@@ -123,7 +137,7 @@ const foulNote = (s, seat) => s.foul ? (s.turn === seat ? `Foul: ${s.foul.toLowe
 const eight = {
   ...pool,
   how(s, seat) {
-    if (s.place) return `${foulNote(s, seat)}You get the cue ball in hand.`;
+    if (s.place) return `${foulNote(s, seat)}Drag the cue ball anywhere, as often as you like. ${CUE_HELP}`;
     const mine = s.groups?.[seat], left = mine && s.balls.some((b, n) => b && n && R.groupOf(n) === mine);
     return `${!s.shots ? 'Your break. ' : ''}${!mine ? 'Pot any ball but the 8 to claim solids or stripes.' : left ? `You are ${GROUP[mine].toLowerCase()}.` : 'Now sink the 8!'} ${CUE_HELP}`;
   },
@@ -133,7 +147,7 @@ const eight = {
 const nine = {
   ...pool,
   how(s, seat) {
-    if (s.place) return `${foulNote(s, seat)}You get the cue ball in hand.`;
+    if (s.place) return `${foulNote(s, seat)}Drag the cue ball anywhere, as often as you like. ${CUE_HELP}`;
     return `${!s.shots ? 'Your break. ' : ''}Hit the ${s.balls.findIndex((b, n) => n && b)} first. ${CUE_HELP}`;
   },
   rules: 'Always hit the lowest number on the table first. Pot anything after that and you shoot again. Whoever pots the 9 on a legal shot wins, even early. After a foul the other player places the white anywhere.',

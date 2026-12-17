@@ -67,18 +67,24 @@ const pieces = () => { // chess and checkers, by tapping and by dragging
 };
 const taps = () => { const c = $$('.board [data-at]'); const to = c.filter(n => n.querySelector('.hint,.ring')); click(any(to.length && rnd() < .9 ? to : c)); };
 const pool = () => {
-  if (!stateNow().place) { // line up a random ball with a random pocket
+  const { place } = stateNow();
+  { // line up a random ball with a random pocket
     const { balls } = stateNow(), g = saved(), need = g.code === 'p9' ? [balls.findIndex((b, n) => n && b)] : balls.flatMap((b, n) => n && b ? [n] : []);
     const b = balls[any(need)], [px, py] = any([[0, 0], [50, 0], [0, 100], [50, 100]]), d = Math.hypot(b.x - px, b.y - py) || 1;
-    const s = $('.board svg'), m = s.getScreenCTM(), at = new DOMPoint(b.x + (b.x - px) / d * 2.7, b.y + (b.y - py) / d * 2.7).matrixTransform(m);
+    const s = $('.board svg'), m = s.getScreenCTM();
+    if (place) for (let i = 0; i < 3; i++) { // move the cue ball about; nothing may be played yet
+      const n = saved().moves.length, from = middle($('[data-d="0"]')), r = s.getBoundingClientRect(), x = r.left + r.width * rnd(), y = r.top + r.height * rnd();
+      fire(s, 'pointerdown', ...from); fire(s, 'pointermove', x, y); fire(s, 'pointerup', x, y);
+      if (saved().moves.length !== n) problems.push(`${saved().code}: placing the cue ball played a move`);
+      if (Math.hypot(middle($('[data-d="0"]'))[0] - from[0], middle($('[data-d="0"]'))[1] - from[1]) < .5 && Math.hypot(x - from[0], y - from[1]) > 60) problems.push(`${saved().code}: the cue ball did not move`);
+    }
+    const at = new DOMPoint(b.x + (b.x - px) / d * 2.7, b.y + (b.y - py) / d * 2.7).matrixTransform(m);
     fire(s, 'pointerdown', at.x, at.y); fire(s, 'pointerup', at.x, at.y);
     const bar = $('.cue-bar'), r = bar.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + 20, n = saved().moves.length;
     fire(bar, 'pointerdown', x, y); fire(bar, 'pointermove', x, y + 60); fire(bar, 'pointermove', x, y); fire(bar, 'pointerup', x, y);
     if (saved().moves.length !== n) problems.push(`${g.code}: sliding the bar back up should cancel`);
     fire(bar, 'pointerdown', x, y); fire(bar, 'pointermove', x, y + r.height * (.15 + rnd() * .5)); return fire(bar, 'pointerup', x, y);
   }
-  const r = $('.board svg').getBoundingClientRect();
-  click($('.board svg'), r.left + r.width * (.1 + rnd() * .8), r.top + r.height * (.1 + rnd() * .8));
 };
 const steady = async () => { const s = $('.board svg'), r = s.getBoundingClientRect(), x = r.left + r.width * (.3 + rnd() * .4), y = r.top + r.height * (.45 + rnd() * .35); fire(s, 'pointerdown', x, y); await wait(10); fire(s, 'pointermove', x + 4, y - 6); await wait(10); fire(s, 'pointerup', x + 4, y - 6); };
 const form = text => { $('.ask input').value = text; $('.ask input').dispatchEvent(new Event('input', { bubbles: true })); $('.ask').requestSubmit(); };

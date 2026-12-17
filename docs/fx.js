@@ -151,9 +151,10 @@ export function steady(el, { w, h, lift, sway, show, fire }) {
 // Pool: the table only turns the stick. A tap points it at that spot; a drag turns it
 // from where it is, at half speed, so small corrections are easy and the finger can
 // stay clear of the ball being aimed at.
-// grab(point) may claim a touch, for instance to move a puck; then drag(point) gets it.
+// grab(point) may claim a touch, for instance to move a puck; then drag(point) gets it,
+// and drop() hears when it ends.
 // limit(angle) keeps the aim inside what the game allows.
-export function aimAround(el, center, aim, turn, { grab, drag, limit = a => a } = {}) {
+export function aimAround(el, center, aim, turn, { grab, drag, drop, limit = a => a } = {}) {
   const svg = el.querySelector('svg'), point = pointIn(svg);
   let id = null, down = null, last = 0, moved = false, angle = Math.atan2(aim.y, aim.x);
   let held = false;
@@ -181,10 +182,11 @@ export function aimAround(el, center, aim, turn, { grab, drag, limit = a => a } 
   svg.onpointerup = e => {
     if (e.pointerId !== id) return;
     id = null;
+    drop?.();
     const p = point(e);
     if (!held && !moved && p && Math.hypot(p.x - center.x, p.y - center.y) > .5) set(around(p));
   };
-  svg.onpointercancel = e => { if (e.pointerId === id) id = null; };
+  svg.onpointercancel = e => { if (e.pointerId === id) { id = null; drop?.(); } };
   svg.tabIndex = 0;
   svg.setAttribute('role', 'application');
   svg.onkeydown = e => {

@@ -1,5 +1,5 @@
 // Network first, so a rules fix reaches both players; cached copy when offline.
-const CACHE = 'volley-7';
+const CACHE = 'volley-8';
 const GAME_PAGES = 'cp c4 ch ck rv db mc gm p8 p9 ko pb sb gf tk ar dt bb bs fl c8 wh an wb tq'.split(' ').map(c => `${c}/`);
 const FILES = [...GAME_PAGES, './', 'index.html', 'app.js', 'boards.js', 'games.js', 'modes.js', 'solver.js', 'rules-action.js', 'rules-more.js', 'play-action.js', 'play-more.js', 'fx.js', 'link.js', 'text.js', 'style.css', 'manifest.webmanifest', 'icon-192.png'];
 

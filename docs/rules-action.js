@@ -155,11 +155,25 @@ const poolBase = {
     return m < 4096 && clear(s.balls, x, y, 0);
   },
 };
+// The closest place to x, y that the cue ball may go, as a move.
+export function nearestSpot(s, x, y) {
+  let best = 0, least = Infinity;
+  for (let m = 0; m < 4096; m++) {
+    const p = poolSpot(m), d = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y);
+    if (d < least && clear(s.balls, p.x, p.y, 0)) { least = d; best = m; }
+  }
+  return best;
+}
 const placeCue = (s, m) => ({ ...s, place: false, foul: null, balls: s.balls.map((b, n) => n ? b : poolSpot(m)), last: null });
 
 export const groupOf = n => n === 8 ? null : n < 8 ? 'solid' : 'stripe';
+const onlyEightLeft = s => !!s.groups && !s.balls.some((b, n) => b && n && groupOf(n) === s.groups[s.turn]);
 export const eightBall = {
   ...poolBase, name: '8 Ball',
+  // Why it is a foul to hit ball n first, or null if it is fine.
+  wrongFirst: (s, n) => onlyEightLeft(s) ? (n !== 8 ? 'The 8 had to be hit first' : null)
+    : n === 8 ? 'The 8 was hit first'
+    : s.groups && groupOf(n) !== s.groups[s.turn] ? 'The wrong ball was hit first' : null,
   init(seed = 0) {
     const rest = shuffle([2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15], random(seed + 1));
     // 8 in the middle, one of each kind in the back corners
@@ -170,13 +184,9 @@ export const eightBall = {
   apply(s, m) {
     if (s.place) return placeCue(s, m);
     const { balls, sunk, first } = poolShot(s, m);
-    const me = s.turn, mine = s.groups?.[me], left = g => s.balls.some((b, n) => b && n && groupOf(n) === g);
-    const onEight = mine && !left(mine);
+    const me = s.turn, onEight = onlyEightLeft(s);
     const foul = sunk.includes(0) ? 'The cue ball went in'
-      : first === null ? 'No ball was hit'
-      : onEight ? (first !== 8 ? 'The 8 had to be hit first' : null)
-      : first === 8 ? 'The 8 was hit first'
-      : mine && groupOf(first) !== mine ? 'The wrong ball was hit first' : null;
+      : first === null ? 'No ball was hit' : eightBall.wrongFirst(s, first);
     let groups = s.groups, winner = null;
     if (sunk.includes(8)) {
       if (s.shots === 0) respot(balls, 8);
@@ -193,6 +203,7 @@ export const eightBall = {
 };
 export const nineBall = {
   ...poolBase, name: '9 Ball',
+  wrongFirst(s, n) { const lowest = s.balls.findIndex((b, i) => i && b); return n === lowest ? null : `The ${lowest} had to be hit first`; },
   init(seed = 0) {
     const rest = shuffle([2, 3, 4, 5, 6, 7, 8], random(seed + 1));
     return { turn: 0, winner: null, balls: rack([1, ...rest.slice(0, 3), 9, ...rest.slice(3)], [1, 2, 3, 2, 1], seed), shots: 0, place: false, foul: null, last: null };
@@ -200,9 +211,7 @@ export const nineBall = {
   apply(s, m) {
     if (s.place) return placeCue(s, m);
     const { balls, sunk, first } = poolShot(s, m);
-    const lowest = s.balls.findIndex((b, n) => n && b);
-    const foul = sunk.includes(0) ? 'The cue ball went in' : first === null ? 'No ball was hit'
-      : first !== lowest ? `The ${lowest} had to be hit first` : null;
+    const foul = sunk.includes(0) ? 'The cue ball went in' : first === null ? 'No ball was hit' : nineBall.wrongFirst(s, first);
     let winner = null;
     if (sunk.includes(9)) { if (foul) respot(balls, 9); else winner = s.turn; }
     const again = !foul && sunk.length > 0;
