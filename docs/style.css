@@ -85,3 +85,11 @@ svg .gone { fill: none; stroke: #ffffff30; stroke-width: .3; stroke-dasharray: 1
 svg .ball { fill: #fff; stroke: #00000030; stroke-width: .3; }
 svg .aim { stroke: #fff; stroke-width: .6; stroke-dasharray: 1.5 1.2; fill: none; }
 svg .call { font-size: 5px; font-weight: 800; fill: #fff; text-anchor: middle; paint-order: stroke; stroke: var(--deep); stroke-width: 1; }
+
+/* text mode */
+button.main { width: 100%; }
+.note .plain { display: block; width: 100%; margin: .7rem 0 .5rem; border-color: #00000050; font-weight: 700; }
+.note small { display: block; line-height: 1.4; }
+details { text-align: center; color: var(--soft); }
+summary { padding: .6rem; cursor: pointer; }
+pre { font-family: inherit; text-align: left; margin: .5rem auto 0; width: fit-content; max-width: 100%; padding: .8rem; border-radius: 12px; background: var(--deep); color: var(--cream); white-space: pre-wrap; line-height: 1.25; }

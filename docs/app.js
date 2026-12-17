@@ -1,8 +1,13 @@
 import { GAMES, replay, play, countOf } from './games.js';
 import { toFragment, fromFragment, merge, newId, messageText, smsHref } from './link.js';
+import { TEXT_GAMES, readReply, writeTurn, takeReplies } from './text.js';
 import { draw, PONG, pongSpot } from './boards.js';
 
 const app = document.getElementById('app');
+// Inside the Android app `phone` talks to Google Messages and games are played by
+// plain text. ?text turns on the same mode in a browser, for development.
+const phone = window.VolleyPhone ?? null;
+const textMode = !!phone || location.search === '?text';
 const isApple = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent);
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const pause = ms => new Promise(r => setTimeout(r, ms));
@@ -18,7 +23,7 @@ const HOW = {
   gm: 'Line up five. Tap a spot, then tap again to place.',
 };
 
-// ---- storage: { code, moves, seat, sent, to, when }
+// ---- storage: { code, moves, seat, sent, to, when }, plus { text, name, sentAt, oops } in text mode
 // seat: which player this phone is. sent: how many moves the other side has.
 const KEY = 'volley:';
 const load = id => { try { return JSON.parse(localStorage.getItem(KEY + id)); } catch { return null; } };
@@ -27,11 +32,14 @@ function save(id, g) {
   g.when = Date.now();
   try { localStorage.setItem(KEY + id, JSON.stringify(g)); } catch { storageOk = false; }
 }
+// Tell the Android app whose texts it may keep. Everyone else's are ignored.
+const watchFriends = () => phone?.watch(JSON.stringify([...new Set(allGames().filter(g => g.text && g.name).map(g => g.name.trim().toLowerCase()))]));
 const allGames = () => Object.keys(localStorage).filter(k => k.startsWith(KEY))
   .map(k => ({ id: k.slice(KEY.length), ...load(k.slice(KEY.length)) }))
   .filter(g => GAMES[g.code] && Array.isArray(g.moves))
   .sort((a, b) => b.when - a.when);
 
+let current = null; // id of the game on screen
 let run = 0; // goes up on every screen change so old animations stop
 
 function statusOf(g, s) {
@@ -54,21 +62,25 @@ const thumb = code => {
 
 function home(note = '') {
   run++;
+  current = null;
+  watchFriends();
   const games = allGames();
   app.className = 'home';
   app.innerHTML = `
-    <header><h1>Volley</h1><p>Play your turn, then text it. Your friend needs no app, on Android or iPhone.</p></header>
+    <header><h1>Volley</h1><p>${textMode ? 'Play here. Your friend gets the board as a text and replies with a number.' : 'Play your turn, then text it. Your friend needs no app, on Android or iPhone.'}</p></header>
+    ${phone && !phone.canListen() ? listenCard : ''}
     ${note ? `<p class="note" role="alert">${note}</p>` : ''}
     ${games.length ? '<section><h2>Your games</h2><ul class="games"></ul></section>' : ''}
-    <section><h2>Start a game</h2><div class="pick">${Object.entries(GAMES).map(([code, g]) =>
+    <section><h2>Start a game</h2><div class="pick">${Object.entries(GAMES).filter(([code]) => !textMode || TEXT_GAMES.includes(code)).map(([code, g]) =>
       `<button data-new="${code}">${thumb(code)}<span>${g.name}</span></button>`).join('')}</div></section>`;
+  app.querySelector('.listen')?.addEventListener('click', () => phone.askToListen());
   const list = app.querySelector('.games');
   for (const g of games) {
     let s;
     try { s = replay(GAMES[g.code], g.moves).at(-1); } catch { continue; }
     const li = document.createElement('li');
     li.innerHTML = '<button class="open"><b></b><span></span></button>';
-    li.querySelector('b').textContent = GAMES[g.code].name + (g.to ? ` with ${g.to}` : '');
+    li.querySelector('b').textContent = GAMES[g.code].name + (g.name || g.to ? ` with ${g.name || g.to}` : '');
     li.querySelector('span').textContent = statusOf(g, s);
     li.classList.toggle('ready', s.winner === null && (s.turn === g.seat || g.sent < g.moves.length));
     li.querySelector('.open').onclick = () => show(g.id);
@@ -83,9 +95,14 @@ function home(note = '') {
   app.querySelectorAll('[data-new]').forEach(b => { b.onclick = () => start(b.dataset.new); });
 }
 
-function start(code, to = '') {
+const listenCard = `<div class="note"><b>Let Volley pick up replies</b><br>Turn on notification access and Volley will read your friend's move by itself. It only keeps texts from people you are playing, and the app has no internet access. Without it, you can type their move in.
+  <button class="plain listen">Open settings</button>
+  <small>If Android says the setting is restricted: open Volley's App info, tap the three dots, then "Allow restricted settings".</small></div>`;
+
+function start(code, to = '', name = '') {
   const id = newId();
   const g = { code, moves: [], seat: 0, sent: 0, to };
+  if (textMode) Object.assign(g, { text: true, name });
   save(id, g);
   show(id, null, '', g);
   scrollTo(0, 0);
@@ -94,6 +111,8 @@ function start(code, to = '') {
 // ---- one game. seenUpTo: replay moves from here on before handing over.
 async function show(id, seenUpTo = null, note = '', g = load(id)) {
   const me = ++run, game = GAMES[g.code], states = replay(game, g.moves);
+  current = id;
+  watchFriends();
   let sel = null, busy = false;
   const state = () => states.at(-1);
 
@@ -120,16 +139,23 @@ async function show(id, seenUpTo = null, note = '', g = load(id)) {
 
   function refresh() {
     const s = state(), mine = paint(), over = s.winner !== null, unsent = g.sent < g.moves.length;
+    const mineLast = states.at(-2)?.turn === g.seat;
     const box = $('.actions');
     box.innerHTML = '';
     $('.status').textContent = over ? `${statusOf(g, s)}${s.winner === g.seat ? '!' : '.'}`
-      : mine ? (s.ball ? 'Second ball. ' : unsent ? 'You go again. ' : '') + HOW[g.code]
-      : unsent ? 'Nice. Now send it.' : 'Sent. Their reply will come as a text; tap the link in it.';
-    if (!mine && states.at(-2)?.turn === g.seat) sendBox(box, over, unsent);
-    if (unsent && game.undo) {
+      : mine ? (s.ball ? 'Second ball. ' : unsent && mineLast ? 'You go again. ' : '') + HOW[g.code]
+      : unsent ? (mineLast ? 'Nice. Now send it.' : 'They go again. Send them the new board.')
+      : g.text ? `Waiting for ${g.name || 'them'} to text a move.` : 'Sent. Their reply will come as a text; tap the link in it.';
+    if (g.text) {
+      if (!mine && (unsent || !over)) textBox(box, over, unsent);
+      if (g.moves.length && !mineLast) {
+        box.append(button('Undo their move', 'plain', () => { g.moves.pop(); states.pop(); g.sent = Math.min(g.sent, g.moves.length); save(id, g); refresh(); }));
+      }
+    } else if (!mine && mineLast) sendBox(box, over, unsent);
+    if (unsent && mineLast && game.undo) {
       box.append(button('Undo', 'plain', () => { g.moves.pop(); states.pop(); sel = null; save(id, g); refresh(); }));
     }
-    if (over) box.append(button('Rematch', 'plain', () => start(g.code, g.to)));
+    if (over) box.append(button('Rematch', 'plain', () => start(g.code, g.to, g.name)));
   }
 
   async function commit(m) {
@@ -201,6 +227,54 @@ async function show(id, seenUpTo = null, note = '', g = load(id)) {
         className: 'note', textContent: 'This browser is not saving games (private mode?). Keep the text thread: the links still work.',
       }));
     }
+  }
+
+  // Text mode: send the board itself, then wait for a number.
+  function textBox(box, over, unsent) {
+    const text = writeTurn(g.code, states);
+    const field = (label, hint, key, type) => {
+      const l = document.createElement('label');
+      l.innerHTML = `${label} <small>${hint}</small><input type="${type}" autocomplete="off">`;
+      const input = l.querySelector('input');
+      input.value = g[key] || '';
+      input.oninput = () => { g[key] = input.value; save(id, g); };
+      box.append(l);
+    };
+    const markSent = () => { g.sent = g.moves.length; g.sentAt = Date.now(); delete g.oops; save(id, g); watchFriends(); refresh(); };
+    const openMessages = () => {
+      if (phone) phone.compose(g.to.replace(/[^+\d]/g, ''), text);
+      else location.href = smsHref(g.to, text, isApple);
+      markSent();
+    };
+    if (g.oops) {
+      box.append(Object.assign(document.createElement('p'), { className: 'note', textContent: `They sent "${g.oops}", which is not a legal move. Send the board again to remind them.` }));
+    }
+    if (!unsent) {
+      const l = document.createElement('label');
+      l.innerHTML = 'Type their move <small>(if it was not picked up)</small><input type="text" autocomplete="off" enterkeyhint="done">';
+      const input = l.querySelector('input');
+      const use = button('Play their move', 'plain', () => {
+        const m = readReply(g.code, state(), input.value);
+        if (!Number.isInteger(m)) { use.textContent = 'Not a legal move'; return; }
+        commit(m);
+      });
+      box.append(l, use);
+    } else {
+      field('Friend\'s name', '(exactly as Google Messages shows it)', 'name', 'text');
+      field('Their number', '(optional, stays on this phone)', 'to', 'tel');
+      // Answering their last notification sends without leaving Volley.
+      if (phone?.canReply(g.name || '')) {
+        box.append(button('Send now', 'main', e => {
+          if (phone.reply(g.name, text)) markSent();
+          else { e.target.remove(); openMessages(); }
+        }));
+      }
+    }
+    box.append(button(unsent ? 'Open in Messages' : 'Send the board again', unsent && !phone?.canReply(g.name || '') ? 'main' : 'plain', openMessages));
+    const look = document.createElement('details');
+    look.innerHTML = '<summary>See the text</summary><pre></pre>';
+    look.querySelector('pre').textContent = text;
+    box.append(look);
   }
 
   // Play back what the other side did since this phone last looked.
@@ -307,6 +381,24 @@ function openLink() {
   }
   show(id, null, what === 'old' ? '' : 'That link does not match the moves saved on this phone, so it was ignored.');
 }
-addEventListener('hashchange', openLink);
-openLink();
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+// ---- replies collected by the Android app
+window.volleyCheck = () => {
+  if (!phone) return;
+  let inbox;
+  try { inbox = JSON.parse(phone.takeInbox()); } catch { return; }
+  const games = allGames(), had = new Map(games.map(g => [g.id, g.moves.length]));
+  const changed = takeReplies(games, inbox, replay);
+  for (const { id, ...g } of changed) save(id, g);
+  const here = changed.find(g => g.id === current);
+  if (here) show(here.id, had.get(here.id));
+  else if (current === null) home();
+};
+window.volleyBack = () => { if (current === null) return false; home(); return true; };
+if (textMode) {
+  home();
+  window.volleyCheck();
+} else {
+  addEventListener('hashchange', openLink);
+  openLink();
+}
+if (!phone && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');

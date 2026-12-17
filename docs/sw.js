@@ -1,6 +1,6 @@
 // Network first, so a rules fix reaches both players; cached copy when offline.
-const CACHE = 'volley-1';
-const FILES = ['./', 'index.html', 'app.js', 'boards.js', 'games.js', 'link.js', 'style.css', 'manifest.webmanifest', 'icon-192.png'];
+const CACHE = 'volley-2';
+const FILES = ['./', 'index.html', 'app.js', 'boards.js', 'games.js', 'link.js', 'text.js', 'style.css', 'manifest.webmanifest', 'icon-192.png'];
 
 self.addEventListener('install', e => e.waitUntil(
   caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));

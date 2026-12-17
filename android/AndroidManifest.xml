@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- No INTERNET permission: Android itself stops this app from going online. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="app.volley"
+    android:versionCode="1"
+    android:versionName="1.0">
+
+    <uses-sdk android:minSdkVersion="27" android:targetSdkVersion="34" />
+
+    <queries>
+        <package android:name="com.google.android.apps.messaging" />
+    </queries>
+
+    <application
+        android:label="Volley"
+        android:icon="@mipmap/icon"
+        android:allowBackup="false"
+        android:theme="@style/Volley">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Only Android can bind this, and only after the user turns on notification access. -->
+        <service
+            android:name=".ReplyListener"
+            android:label="Volley replies"
+            android:exported="true"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

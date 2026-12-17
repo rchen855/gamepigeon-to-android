@@ -91,7 +91,8 @@ GamePigeon ([Android Authority][midnight]).
 
 | | Plays real GamePigeon | In Google Messages | Apple device | Cost |
 |---|---|---|---|---|
-| **Volley** (this repo) | No, its own games | Yes | None | Free |
+| **Volley app** (text mode) | No, its own games | Yes | None | Free, no hosting |
+| **Volley website** (link mode) | No, its own games | Yes | None | Free static hosting |
 | OpenBubbles, self-hosted with a **borrowed Mac** | Yes | No, separate app | Once, for setup | Free |
 | OpenBubbles Hosted | Yes | No, separate app | None of yours | $16.99/month, [currently full][ob] |
 
@@ -107,7 +108,24 @@ The catches: friends message your Apple Account email and not your phone number,
 lives in OpenBubbles and not Google Messages, and Apple could still break it. I have
 not tested it.
 
-## Why Volley looks the way it does
+## Doing it with no hosting at all
+
+| Idea | Result |
+|---|---|
+| Run the website from the phone | The friend's phone cannot normally reach yours |
+| Send the game as an HTML file | iPhone previews it without running scripts ([Broadcom][html], [Hostsmith][html2]) |
+| Forge an Apple device identity | Faking credentials to a service that has refused them; Apple blocks it. Not attempted |
+| Simulate an iPhone on Android | It would still need an Apple identity to join iMessage, so it fails at B |
+| Make an iPhone app | Needs Apple's developer programme, and the friend has to install it |
+| **Play by plain text** | **Works on paper and in tests: an iPhone can always send and receive texts** |
+
+Text mode is the last one. The Android app holds the game and the rules, sends the
+board as emoji, and reads the number that comes back. It uses Android's notification
+access, so it does not care whether the chat is SMS or RCS. *I have not run it on a
+phone: that Google Messages puts the sender, text and Reply button in its
+notification in the standard way is an assumption to check first.*
+
+## Why link mode looks the way it does
 
 GamePigeon's useful idea is that **the message is the game**: no server, no account.
 Volley keeps that and changes the container, from an iMessage-only object to a web
@@ -121,6 +139,8 @@ link, which every messaging app can carry.
 OpenPigeon's code was read for research only. Its licence forbids using it in a
 competing app, so nothing from it, or from GamePigeon, is used here.
 
+[html]: https://knowledge.broadcom.com/external/article/421252/unable-to-open-isolated-html-attachments.html
+[html2]: https://hostsmith.net/blog/open-html-file-on-iphone/
 [msurl]: https://developer.apple.com/documentation/messages/msmessage/url
 [op]: https://github.com/OpenBubbles/openpigeon/blob/aeade0ee61e76ad6086cb8334821e6b02d925721/Integration.md
 [rp]: https://github.com/OpenBubbles/rustpush/blob/b3c96c23e1aae78d1229ebaccb12027624f1eaff/src/imessage/messages.rs#L369
