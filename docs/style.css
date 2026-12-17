@@ -253,3 +253,19 @@ svg .lifted { pointer-events: none; filter: drop-shadow(0 1px 1px #0008); }
 svg .cross-edge, svg .cross-mark { fill: none; stroke-linecap: round; pointer-events: none; } svg .cross-edge { stroke: #fff; stroke-width: 1.5; } svg .cross-mark { stroke: #e0231b; stroke-width: .85; }
 svg .ghost-ball.bad { stroke: #ff6a5c; fill: #ff6a5c40; }
 svg .in-hand { fill: #f4c95d30; stroke: var(--gold); stroke-width: .4; stroke-dasharray: 1.2 .8; pointer-events: none; }
+
+/* helps: previews under the finger, history, what is left */
+.preview { pointer-events: none; } svg .lane-glow { fill: #ffffff1f; } svg .sight-line { stroke: var(--gold); stroke-width: .5; fill: none; } .aimed .edge { stroke: var(--gold); stroke-width: 2.4; } .aimed .pit { stroke: var(--cream); stroke-width: 1.2; }
+svg .gain { font-size: 5px; } svg .flips { font-size: 3.6px; font-weight: 800; text-anchor: middle; fill: var(--ink); } svg .gain-n { font-size: 4.6px; font-weight: 800; text-anchor: middle; fill: #fff; paint-order: stroke; stroke: #00000070; stroke-width: .9; }
+svg .would { fill: #ffffff55; stroke: #fff; stroke-width: 1; } svg .must { fill: none; stroke: var(--gold); stroke-width: .9; }
+svg .trace { stroke: #fff; stroke-width: .7; stroke-linecap: round; opacity: .75; } svg .old-shot { fill: none; stroke: #fff; stroke-width: .5; stroke-dasharray: 1.4 1; opacity: .85; } svg .dotted { fill: #fff; }
+svg .go-for { fill: #f4c95d40; stroke: var(--gold); stroke-width: 5; } svg .strike { stroke: #ffffff90; stroke-width: .6; } svg .gone-ship { fill: #ffffff30; }
+.captured { display: flex; justify-content: space-between; gap: 1rem; min-height: 1.7rem; margin-top: .4rem; font-size: 1.2rem; line-height: 1.4; } .captured i { font-style: normal; margin-right: -.22em; } .captured .white { color: #fff6e4; } .captured .black { color: #0b1526; text-shadow: 0 0 2px #fff, 0 0 2px #fff; } .captured .theirs { text-align: right; }
+.scorecard { display: grid; gap: .3rem; margin-top: .7rem; } .scorecard p { display: flex; align-items: center; gap: .35rem; } .scorecard i { width: .8rem; height: .8rem; border-radius: 50%; margin-right: .2rem; } .scorecard b { flex: 1; text-align: center; background: var(--deep); border-radius: 7px; min-height: 1.9rem; line-height: 1.9rem; font-variant-numeric: tabular-nums; }
+.history { text-align: center; margin-top: .7rem; color: var(--soft); } .history b { display: inline-block; padding: .15rem .5rem; border-radius: 7px; background: var(--deep); font-weight: 600; } .history .newest { color: var(--ink); background: var(--gold); }
+.range button { flex: none; width: 2.75rem; height: 2.75rem; border-radius: 10px; border: 1px solid #ffffff40; font-weight: 800; touch-action: manipulation; } .range span { min-width: 3.2rem; } .range.turn { margin-top: .4rem; } .range.turn b { flex: 1; text-align: center; }
+.cue-bar u { position: absolute; left: 12%; right: 12%; height: 2px; background: #fff; opacity: .8; top: calc(3rem + var(--at) * (70% - 1rem)); pointer-events: none; }
+.turn-board { display: block; width: 100%; max-width: 24rem; margin: .8rem auto 0; min-height: 2.75rem; }
+.keys { grid-template-columns: 1fr 1fr 1fr 1.3fr; } .keys button { padding: .5rem .2rem; }
+.chips { display: flex; flex-wrap: wrap; gap: .5rem; } .chips button { padding: .5rem .8rem; font-size: .92rem; min-height: 2.75rem; }
+.hand .drawn { outline: 3px solid #fff; outline-offset: 3px; }

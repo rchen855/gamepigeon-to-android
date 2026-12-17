@@ -3,7 +3,7 @@
 // that is always written with textContent.
 import * as M from './rules-more.js';
 import { allWords } from './solver.js';
-import { sound, pause, shout, calm } from './fx.js';
+import { sound, pause, shout, calm, press } from './fx.js';
 
 const other = p => 1 - p;
 const range = n => Array.from({ length: n }, (_, i) => i);
@@ -33,6 +33,11 @@ function water(o, n, { ships = [], seen, last, tap, label }) {
   return `<g aria-label="${label}">${cells}${ships.map(([cells, cls]) => shipShape(cells, o, n, cls)).join('')}${marks}</g>`;
 }
 const setting = (s, seat) => s.ships[seat].length < s.fleet.length;
+// Their fleet as little boats: filled while afloat, crossed out once sunk.
+const toFind = (s, foe) => `<g class="to-find" aria-label="Their ships still afloat: ${s.ships[foe].filter(c => !M.isSunk(s, foe, c)).map(c => c.length).join(', ')}">${s.ships[foe].map((cells, i) => {
+  const y = 109 + i * 5, w = cells.length * 4.4 - .6, sunk = M.isSunk(s, foe, cells);
+  return `<rect x="80" y="${y}" width="${w}" height="3.4" rx="1.7" class="${sunk ? 'gone-ship' : `p${foe}`}"/>${sunk ? `<path d="M79 ${y + 1.7}h${w + 2}" class="strike"/>` : ''}`;
+}).join('')}</g>`;
 const seaBattle = {
   draw({ s, seat, mine, watching, local }) {
     const foe = other(seat), own = s.ships[seat], n = s.size, BIG = { x: 0, y: 0, k: 100 / n }, SMALL = { x: 25, y: 108, k: 50 / n };
@@ -46,7 +51,7 @@ const seaBattle = {
     const theirs = s.ships[foe].filter(c => s.winner !== null || M.isSunk(s, foe, c)).map(c => [c, `p${foe} ${M.isSunk(s, foe, c) ? 'sunk' : ''}`]);
     const foeMap = o => water(o, n, { ships: theirs, seen: s.seen[foe], tap: mine && o === BIG, last: mine ? s.last : null, label: 'Their water' });
     return svg('-1 -1 102 168', 'Sea Battle', (watching ? mineMap(BIG) + foeMap(SMALL) : foeMap(BIG) + mineMap(SMALL))
-      + `<text x="22" y="134" class="side">${watching ? 'Theirs' : 'Yours'}</text>`);
+      + `<text x="22" y="134" class="side">${watching ? 'Theirs' : 'Yours'}</text>${watching ? '' : toFind(s, foe)}`);
   },
   arm(el, v, api) { if (setting(v.s, v.seat)) arrange(el, v, api); else target(el, v, api); },
   buttons: (s, { seat, local }) => setting(s, seat)
@@ -159,12 +164,22 @@ const filler = {
     }).join('');
     const pots = range(M.FILL.colors).map(c => {
       const on = legal.includes(c), x = 6.5 + c * 13.4;
-      return `<g ${on ? `class="tap" data-at="${c}" role="button" tabindex="0"` : 'class="off"'} aria-label="${['Red', 'Yellow', 'Green', 'Blue', 'Purple', 'Grey'][c]}"><rect x="${x - 6}" y="75" width="12" height="14" class="hit"/><circle cx="${x}" cy="82" r="5.6" fill="${PAINT[c]}" class="pot"/><path d="${MARK[c]}" transform="translate(${x} 82)" class="mark"/></g>`;
+      return `<g ${on ? `class="tap" data-at="${c}" role="button" tabindex="0"` : 'class="off"'} aria-label="${['Red', 'Yellow', 'Green', 'Blue', 'Purple', 'Grey'][c]}"><rect x="${x - 6}" y="75" width="12" height="14" class="hit"/><circle cx="${x}" cy="82" r="5.6" fill="${PAINT[c]}" class="pot"/>${on ? `<text x="${x}" y="83.7" class="gain-n">+${M.filler.apply(s, c).got.length}</text>` : `<path d="${MARK[c]}" transform="translate(${x} 82)" class="mark"/>`}</g>`;
     }).join('');
     return svg('0 0 80 90', 'Filler board', cells + pots);
   },
-  arm(el, v, api) { onTap(el, t => { const c = t.closest('[data-at]'); if (c) api.commit(+c.dataset.at); }); },
-  how: 'Pick a colour. Your corner turns that colour and takes every touching square of it.',
+  arm(el, v, api) {
+    onTap(el, (t, e) => { const c = t.closest('[data-at]'); if (c && (e.type === 'keydown' || e.detail === 0)) api.commit(+c.dataset.at); });
+    const root = el.querySelector('svg');
+    root.insertAdjacentHTML('beforeend', '<g class="preview"></g>');
+    press(root, {
+      hover(color) { // outlines the squares that colour would take
+        root.lastChild.innerHTML = color === null ? '' : M.filler.apply(v.s, color).got.map(c => { const q = v.seat === 1 ? M.FILL.w * M.FILL.h - 1 - c : c; return `<rect x="${q % M.FILL.w * 10 + .6}" y="${Math.floor(q / M.FILL.w) * 10 + .6}" width="8.8" height="8.8" rx="1" class="would"/>`; }).join('');
+      },
+      choose: c => api.commit(c),
+    });
+  },
+  how: 'Pick a colour. The number is how many squares it takes. Press and hold to see which.',
   tally: M.held,
   rules: 'You start in the bottom-left corner. Each turn you change colour and absorb the neighbours that match. You cannot pick either player\'s current colour. Most squares wins.',
 };
@@ -186,7 +201,7 @@ const crazy8 = {
     return `<div class="felt"><p class="backs" aria-label="They hold ${count} cards">${'<i></i>'.repeat(Math.min(count, 14))}</p>
       <div class="middle"><button class="card back ${draw ? 'can' : ''}" data-draw ${draw ? '' : 'disabled'} aria-label="${draw ? `Draw ${s.chain || 'a card'}` : 'The pile'}"><b>${draw ? `Draw${s.chain ? ` ${s.chain}` : ''}` : s.pile.length}</b></button>${card(s.top, 'disabled', 'top', s.color)}</div>${news}
       ${mine && local.wild !== undefined ? `<div class="suits" role="group" aria-label="Choose a colour">${SHAPES.map((x, q) => `<button data-suit="${q}" class="c${q}" aria-label="${COLORS[q]}">${x}</button>`).join('')}</div>` : ''}
-      <div class="hand">${hand.map(c => card(c, `data-card="${c}" ${mine && !can.has(c) ? 'aria-disabled="true"' : ''}`, `${can.has(c) ? 'can' : mine ? 'cannot' : ''} ${local.wild === c ? 'up' : ''}`)).join('')}</div></div>`;
+      <div class="hand">${hand.map(c => card(c, `data-card="${c}" ${mine && !can.has(c) ? 'aria-disabled="true"' : ''}`, `${can.has(c) ? 'can' : mine ? 'cannot' : ''} ${local.wild === c ? 'up' : ''} ${mine && s.drew && c === s.hands[seat].at(-1) ? 'drawn' : ''}`)).join('')}</div></div>`;
   },
   arm(el, { s, legal, local }, api) {
     el.onclick = e => {
@@ -270,10 +285,19 @@ const wordy = code => ({
   },
 });
 
+// The tiles in the order they are shown, after some quarter turns. A fresh angle is the
+// best way to spot another word.
+function facing({ s: { w }, local }) {
+  let order = range(w * w);
+  for (let k = 0; k < (local?.turns ?? 0) % 4; k++) order = range(w * w).map(i => order[(w - 1 - i % w) * w + Math.floor(i / w)]);
+  return order;
+}
 const wordHunt = {
   ...wordy('wh'), buzzer: M.DONE,
-  draw: v => `${v.mine ? '<p class="spelling"><b></b></p>' : ''}<div class="tiles w${v.s.w}">${v.s.letters.map((l, i) => l ? `<button class="tile" data-i="${i}">${l.toUpperCase()}</button>` : '<span></span>').join('')}<svg class="trail" viewBox="0 0 ${v.s.w} ${v.s.w}" aria-hidden="true"><polyline/></svg></div>${found(v)}${lists(v)}`,
-  arm(el, { s, seat }, api) {
+  draw: v => `${v.mine ? '<p class="spelling"><b></b></p>' : ''}<div class="tiles w${v.s.w}">${facing(v).map(i => [v.s.letters[i], i]).map(([l, i]) => l ? `<button class="tile" data-i="${i}">${l.toUpperCase()}</button>` : '<span></span>').join('')}<svg class="trail" viewBox="0 0 ${v.s.w} ${v.s.w}" aria-hidden="true"><polyline/></svg></div>${v.mine ? '<button type="button" class="plain turn-board">↻ Turn the board</button>' : ''}${found(v)}${lists(v)}`,
+  arm(el, v, api) {
+    const { s, seat, local } = v, shown = facing(v), where = i => shown.indexOf(i); // square on screen -> tile, and back
+    el.querySelector('.turn-board').onclick = () => { local.turns = (local.turns ?? 0) + 1; sound('tap'); api.repaint(); };
     const box = el.querySelector('.tiles'), line = el.querySelector('polyline'), say = el.querySelector('.spelling b'), buttons = [...el.querySelectorAll('.tile')], { w } = s, most = w - 1;
     let path = [], dragging = false, id = null;
     const show = () => {
@@ -282,7 +306,7 @@ const wordHunt = {
       buttons.forEach(b => b.classList.toggle('on', path.includes(+b.dataset.i)));
       box.dataset.kind = say.className = kind;
       say.textContent = kind === 'good' ? `${word.toUpperCase()} +${M.wordPoints(word, s)}` : word.toUpperCase();
-      line.setAttribute('points', path.map(i => `${i % w + .5},${Math.floor(i / w) + .5}`).join(' '));
+      line.setAttribute('points', path.map(where).map(i => `${i % w + .5},${Math.floor(i / w) + .5}`).join(' '));
     };
     const submit = () => {
       const word = path.map(i => s.letters[i]).join(''), moves = path;
@@ -293,7 +317,7 @@ const wordHunt = {
       // Only the middle of a tile counts, so diagonals are easy to draw.
       const r = box.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * w, y = (e.clientY - r.top) / r.height * w, cx = Math.floor(x), cy = Math.floor(y);
       if (cx < 0 || cx > most || cy < 0 || cy > most || Math.hypot(x - cx - .5, y - cy - .5) > .42) return null;
-      return s.letters[cy * w + cx] ? cy * w + cx : null;
+      return s.letters[shown[cy * w + cx]] ? shown[cy * w + cx] : null;
     };
     const visit = i => {
       if (i === null || path.at(-1) === i) return;
@@ -305,7 +329,7 @@ const wordHunt = {
       if (id !== null) return;
       id = e.pointerId; dragging = false;
       try { box.setPointerCapture(id); } catch { /* pointer already gone */ }
-      const r = box.getBoundingClientRect(), i = Math.min(most, Math.max(0, Math.floor((e.clientY - r.top) / r.height * w))) * w + Math.min(most, Math.max(0, Math.floor((e.clientX - r.left) / r.width * w)));
+      const r = box.getBoundingClientRect(), i = shown[Math.min(most, Math.max(0, Math.floor((e.clientY - r.top) / r.height * w))) * w + Math.min(most, Math.max(0, Math.floor((e.clientX - r.left) / r.width * w)))];
       if (!s.letters[i]) { path = []; return show(); } // a hole; sliding on from it still works
       // Tapping works too: tap letters one by one, and the last one again to finish.
       if (path.length && path.at(-1) === i) { box.dataset.again = '1'; return; }
@@ -334,12 +358,12 @@ const anagrams = {
     const used = mine ? local.path : [];
     return `<div class="slots n${s.letters.length}" aria-live="polite">${range(s.letters.length).map(i => used[i] === undefined ? '<span></span>' : `<button class="tile" data-back="${i}" aria-label="Take back ${s.letters[used[i]].toUpperCase()}">${s.letters[used[i]].toUpperCase()}</button>`).join('')}</div>
       <div class="rack n${s.letters.length}">${local.order.map(i => `<button class="tile" data-i="${i}" ${used.includes(i) ? 'disabled' : ''}>${s.letters[i].toUpperCase()}</button>`).join('')}</div>
-      ${mine ? '<div class="keys"><button class="plain" data-k="shuffle">Shuffle</button><button class="plain" data-k="back">Delete</button><button class="main" data-k="enter">Enter</button></div>' : ''}${found(v)}${lists(v)}`;
+      ${mine ? '<div class="keys"><button class="plain" data-k="shuffle">Shuffle</button><button class="plain" data-k="clear">Clear</button><button class="plain" data-k="back">Delete</button><button class="main" data-k="enter">Enter</button></div>' : ''}${found(v)}${lists(v)}`;
   },
   arm(el, { s, seat, local }, api) {
     const add = i => { if (i !== undefined && !local.path.includes(i)) { local.path.push(i); sound('click'); api.repaint(); } };
     const enter = () => { const p = local.path; local.path = []; if (!offer(api, seat, s, p.map(i => s.letters[i]).join(''), p, 'an')) api.repaint(); };
-    const act = { shuffle() { local.order.sort(() => Math.random() - .5); api.repaint(); }, back() { local.path.pop(); api.repaint(); }, enter };
+    const act = { shuffle() { local.order.sort(() => Math.random() - .5); api.repaint(); }, clear() { local.path = []; api.repaint(); }, back() { local.path.pop(); api.repaint(); }, enter };
     const press = d => { if (d.k) act[d.k](); else if (d.back) { local.path.splice(+d.back, 1); sound('click'); api.repaint(); } else if (d.i) add(+d.i); };
     // Act on touch-down: waiting for a full click loses letters when typing fast.
     el.onpointerdown = e => {
@@ -388,11 +412,12 @@ const wordBites = {
     local.blocks ??= spreadOut(s.blocks);
     const last = s.winner !== null, good = new Set(mine && dictionary ? linesOf(local.blocks).filter(l => dictionary.has(l.w)).flatMap(l => l.cells) : []);
     return (last ? '' : `<div class="bites">${local.blocks.map((b, i) => `<div class="bite ${b.down ? 'down' : ''}" data-b="${i}" ${mine ? 'tabindex="0" role="button"' : ''} aria-label="${b.s.toUpperCase()}"
-      style="left:${b.x * 100 / BITE.w}%;top:${b.y * 100 / BITE.h}%;width:${(b.down ? 1 : b.s.length) * 100 / BITE.w}%;height:${(b.down ? b.s.length : 1) * 100 / BITE.h}%">${cellsOf(b).map(c => `<span class="${good.has(`${c.x},${c.y}`) ? 'good' : ''}">${c.l.toUpperCase()}</span>`).join('')}</div>`).join('')}</div>`) + found(v) + lists(v);
+      style="left:${b.x * 100 / BITE.w}%;top:${b.y * 100 / BITE.h}%;width:${(b.down ? 1 : b.s.length) * 100 / BITE.w}%;height:${(b.down ? b.s.length : 1) * 100 / BITE.h}%">${cellsOf(b).map(c => `<span class="${good.has(`${c.x},${c.y}`) ? 'good' : ''}">${c.l.toUpperCase()}</span>`).join('')}</div>`).join('')}</div>${mine ? '<button type="button" class="plain turn-board">Spread the blocks out</button>' : ''}`) + found(v) + lists(v);
   },
   arm(el, { s, seat, local }, api) {
     const box = el.querySelector('.bites');
     let drag = null;
+    el.querySelector('.turn-board').onclick = () => { local.blocks = spreadOut(s.blocks); sound('tap'); api.repaint(); };
     const free = (b, i, x, y) => {
       const me = cellsOf({ ...b, x, y });
       return me.every(c => c.x >= 0 && c.y >= 0 && c.x < BITE.w && c.y < BITE.h)
@@ -440,10 +465,12 @@ const wordBites = {
 // ================================================================ 20 Questions
 const tidy = t => t.normalize('NFKD').toLowerCase().replace(/[‘’]/g, '\'').replace(/\s+/g, ' ')
   .split('').filter(c => M.CHARS.includes(c)).join('').trimStart();
+const IDEAS = ['Is it a person?', 'Is it alive?', 'Is it a place?', 'Can you hold it?', 'Is it in most homes?', 'Is it bigger than a car?', 'Can you eat it?', 'Does it use electricity?', 'Is it found outdoors?', 'Is it made of metal?'];
+const ideas = s => { const asked = new Set(s.log.map(l => l.q)); return s.log.length >= 17 ? [] : IDEAS.filter(q => !asked.has(tidy(q))).slice(0, 3); };
 const twenty = {
   draw({ s, seat, mine }) {
     const asking = mine && s.phase !== 'answer';
-    return `<p class="secret"></p><ol class="log"></ol>${asking ? `<form class="ask"><label>${s.phase === 'secret' ? 'Your secret' : `Question ${s.log.length + 1}`}<input type="text" maxlength="${M.LONGEST[s.phase]}" autocomplete="off" enterkeyhint="done" placeholder="${s.phase === 'secret' ? 'a penguin' : 'Is it alive?'}"></label><button class="main">${s.phase === 'secret' ? 'Keep it secret' : 'Ask'}</button></form>` : ''}`;
+    return `<p class="secret"></p><ol class="log"></ol>${asking ? `<form class="ask"><label>${s.phase === 'secret' ? 'Your secret' : `Question ${s.log.length + 1}`}<input type="text" maxlength="${M.LONGEST[s.phase]}" autocomplete="off" enterkeyhint="done" placeholder="${s.phase === 'secret' ? 'a penguin' : 'Is it alive?'}"></label><button class="main">${s.phase === 'secret' ? 'Keep it secret' : 'Ask'}</button>${s.phase === 'ask' ? `<div class="chips">${ideas(s).map(q => `<button type="button" class="plain" data-idea>${q}</button>`).join('')}</div>` : ''}</form>` : ''}`;
   },
   arm(el, { s, local }, api) {
     const form = el.querySelector('form');
@@ -451,6 +478,8 @@ const twenty = {
     const input = form.querySelector('input');
     input.value = local.text ?? '';
     input.oninput = () => { local.text = input.value; };
+    // These fill the box in, ready to change or send.
+    form.querySelectorAll('[data-idea]').forEach(b => { b.onclick = () => { input.value = local.text = b.textContent; input.focus(); }; });
     form.onsubmit = e => {
       e.preventDefault();
       const text = tidy(input.value).trimEnd().slice(0, M.LONGEST[s.phase]);

@@ -1,13 +1,14 @@
-import { GAMES, replay, play, countOf, seedOf, canUndo, landing, material } from './games.js';
+import { GAMES, replay, play, countOf, seedOf, canUndo, landing, material, inCheck } from './games.js';
 import { modeOf } from './modes.js';
 import { toFragment, fromFragment, merge, newId, cleanNumber, messageText, smsHref } from './link.js';
 import { TEXT_GAMES, readReply, writeTurn, takeReplies } from './text.js';
-import { draw as boards } from './boards.js';
+import { draw as boards, captured, mustJump } from './boards.js';
+import { PREVIEW, after, lastRun } from './hints.js';
 import { random } from './rules-action.js';
 import { randomFleet } from './rules-more.js';
 import { ACTION } from './play-action.js';
 import { MORE, PICTURES, loadWords, ready } from './play-more.js';
-import { pause, sound, celebrate, muted, setMuted, shout, calm } from './fx.js';
+import { press, pause, sound, celebrate, muted, setMuted, shout, calm } from './fx.js';
 
 const app = document.getElementById('app');
 // Inside the Android app `phone` talks to Google Messages and games are played by
@@ -35,13 +36,13 @@ async function sow(el, v, to) {
 }
 const lead = (s, p) => { const n = material(s, p) - material(s, 1 - p); return n > 0 ? `+${n}` : ''; };
 const UI = {
-  c4: board('c4', 'Tap a column to drop a disc.', 'Take turns dropping discs. First to line up four wins: across, down or diagonally.'),
-  ch: board('ch', s => s.last === null ? 'Tap or drag a piece to move it.' : 'Your move. Tap or drag a piece.', 'Checkmate the king. To castle, move the king two squares. A pawn that reaches the far side becomes any piece you choose. Stalemate, or the same position three times, is a draw.', lead),
-  ck: board('ck', s => s.chain !== null ? 'Keep jumping!' : 'Tap or drag a piece to move it.', 'Move diagonally and jump over their pieces to take them. If you can jump, you must, unless you picked Relaxed. Reach the far side to crown a king, which also moves backwards.', (s, p) => s.board.filter(x => x?.who === p).length),
-  rv: board('rv', 'Tap a gold dot to place a disc.', 'Trap their discs between two of yours, in any direction, to flip them. If you cannot move, your turn is skipped. Most discs at the end wins.', (s, p) => countOf(s.board, p)),
-  db: board('db', 'Tap between two dots to draw a line.', 'Close the fourth side of a box to claim it and go again. Most boxes wins.', (s, p) => countOf(s.boxes, p)),
-  mc: board('mc', 'Tap one of your pits, along the bottom.', 'Seeds are dropped one by one around the board. End in your store, on the right, to go again. End in an empty pit of yours to capture the seeds opposite. Most seeds wins. In Avalanche nothing is captured: if your last seed lands on others, you pick them all up and keep going.', (s, p) => s.pits[p * 7 + 6], { animate: sow }),
-  gm: board('gm', 'Tap a spot, then tap it again to place.', 'First to line up five wins: across, down or diagonally.'),
+  c4: board('c4', 'Tap a column, or slide to the one you want and let go.', 'Take turns dropping discs. First to line up four wins: across, down or diagonally.'),
+  ch: board('ch', (s, seat) => inCheck(s, seat) ? 'You are in check! Move the king, block it, or take the attacker.' : s.last === null ? 'Tap or drag a piece to move it.' : 'Your move. Tap or drag a piece.', 'Checkmate the king. To castle, move the king two squares. A pawn that reaches the far side becomes any piece you choose. Stalemate, or the same position three times, is a draw.', lead, { draw: v => boards.ch({ ...v, over: !v.mine }) + captured(v.s, v.seat) }),
+  ck: board('ck', (s, seat, v) => s.chain !== null ? 'Keep jumping!' : mustJump(v.legal) ? 'You have to jump. The marked pieces can.' : 'Tap or drag a piece to move it.', 'Move diagonally and jump over their pieces to take them. If you can jump, you must, unless you picked Relaxed. Reach the far side to crown a king, which also moves backwards.', (s, p) => s.board.filter(x => x?.who === p).length),
+  rv: board('rv', 'Tap a gold dot to place a disc. The number is how many it flips.', 'Trap their discs between two of yours, in any direction, to flip them. If you cannot move, your turn is skipped. Most discs at the end wins.', (s, p) => countOf(s.board, p)),
+  db: board('db', 'Tap between two dots, or slide to the line you want and let go.', 'Close the fourth side of a box to claim it and go again. Most boxes wins.', (s, p) => countOf(s.boxes, p)),
+  mc: board('mc', 'Tap one of your pits, along the bottom. Press and hold to see where the last seed lands.', 'Seeds are dropped one by one around the board. End in your store, on the right, to go again. End in an empty pit of yours to capture the seeds opposite. Most seeds wins. In Avalanche nothing is captured: if your last seed lands on others, you pick them all up and keep going.', (s, p) => s.pits[p * 7 + 6], { animate: sow }),
+  gm: board('gm', (s, seat, v) => v.sel === null ? 'Tap a spot, or slide to it.' : 'Place it there, or pick another spot.', 'First to line up five wins: across, down or diagonally.', undefined, { buttons: (s, { sel }) => sel === null ? [] : [['Place here', sel, true]] }),
   ...ACTION, ...MORE,
 };
 const SHELVES = [
@@ -109,6 +110,17 @@ function help(code) {
   d.onclose = () => d.remove();
   document.body.append(d);
   d.showModal();
+}
+
+// Wins so far against the same friend: [you, them], or null for someone new.
+const friendOf = g => cleanNumber(g.to || '').replace(/\D/g, '').slice(-10) || (g.name || '').trim().toLowerCase();
+function record(g) {
+  const who = friendOf(g), wins = [0, 0];
+  if (!who) return null;
+  for (const o of allGames()) if (friendOf(o) === who) {
+    try { const { winner } = statesOf(o, o.id).at(-1); if (winner === 0 || winner === 1) wins[winner === o.seat ? 0 : 1]++; } catch { /* one that no longer opens */ }
+  }
+  return wins;
 }
 
 function statusOf(g, s) {
@@ -244,7 +256,8 @@ async function show(id, { seenUpTo = null, note = '', g = load(id), push = false
   const setBusy = on => { busy = on; box.inert = on; if (on) keys = null; };
   for (const type of ['pointerdown', 'click', 'keydown']) box.addEventListener(type, e => { if (busy) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
   const timed = s => ui.seconds && s.winner === null && s.turn === g.seat;
-  const view = (s, mine) => ({ s, seat: g.seat, mine, watching, legal: mine ? game.legal(s) ?? [] : [], sel, seed, local });
+  // states: the game so far, up to what is being shown.
+  const view = (s, mine) => ({ s, seat: g.seat, mine, watching, legal: mine ? game.legal(s) ?? [] : [], sel, seed, local, states: states.includes(s) ? states.slice(0, states.indexOf(s) + 1) : states });
 
   function paint(s = state(), fresh = false) {
     const waiting = timed(s) && !g.clock, mine = !busy && !waiting && s.winner === null && s.turn === g.seat, v = view(s, mine);
@@ -310,6 +323,8 @@ async function show(id, { seenUpTo = null, note = '', g = load(id), push = false
       : unsent ? (mineLast ? 'Nice. Now send it.' : 'They go again. Send them the new board.')
       : g.text ? `Waiting for ${g.name || 'them'} to text a move.` : 'Sent. Their reply will come as a text. Tap the link in it.';
     if (over && s.why) status.append(el('small', '', s.why));
+    const wins = over && record(g);
+    if (wins && wins[0] + wins[1] > 1) status.append(el('small', '', `You ${wins[0]}, ${g.name || 'them'} ${wins[1]}`));
     if (game.modes && !g.moves.length && !g.clock && g.seat === 0) modePicker(actions);
     if (mine && local.promote !== undefined) promotionPicker(actions, status);
     if (mine && ui.buttons) {
@@ -340,6 +355,11 @@ async function show(id, { seenUpTo = null, note = '', g = load(id), push = false
         save(id, g);
         refresh();
       }));
+    }
+    // Their turn can be seen again for as long as it is the latest thing that happened.
+    if (!g.clock && !ui.quiet && g.moves.length && !unsent && (over || !mineLast)) {
+      const from = lastRun(states);
+      if (states.slice(from, -1).some((x, i) => !ui.watch || ui.watch(x, states[from + i + 1]))) actions.append(button('Watch again', 'plain', () => show(id, { seenUpTo: from })));
     }
     if (over) {
       actions.append(button('Rematch', actions.querySelector('.main') ? 'plain' : 'main', () => start(g.code, g.to, g.name, false, modeIn(id, game))));
@@ -409,12 +429,12 @@ async function show(id, { seenUpTo = null, note = '', g = load(id), push = false
       return void (asking ? refresh() : paint());
     }
     // Gomoku targets are small on a phone, so the first tap only previews.
-    if (g.code === 'gm' && sel !== at) { sel = at; return void paint(); }
+    if (g.code === 'gm' && sel !== at) { sel = at; return refresh(); }
     commit(at);
   }
   // Chess and checkers pieces can also be dragged. A press that does not move is left
   // to the click that follows it.
-  let drag = null, dragged = false;
+  let drag = null, dragged = false, pressed = -1e9;
   function dragPieces() {
     const svg = box.querySelector('svg');
     svg.style.touchAction = 'none';
@@ -467,7 +487,17 @@ async function show(id, { seenUpTo = null, note = '', g = load(id), push = false
   function simpleTaps() {
     box.classList.remove('dropped');
     if (g.code === 'ch' || g.code === 'ck') dragPieces();
+    else {
+      const root = box.querySelector('svg'), v = view(state(), true);
+      root.insertAdjacentHTML('beforeend', '<g class="preview"></g>');
+      const over = root.lastChild;
+      press(root, {
+        hover(at) { pressed = performance.now(); over.innerHTML = at === null ? '' : PREVIEW[g.code](v, at, after(g.code, v.s, at)); },
+        choose(at) { pressed = performance.now(); choose(at); },
+      });
+    }
     box.onclick = e => {
+      if (performance.now() - pressed < 600) return; // the press already did it
       if (dragged) { dragged = false; return; } // the end of a drag, not a tap
       const t = e.target.closest('[data-at]');
       if (t) choose(+t.dataset.at);
@@ -666,4 +696,4 @@ if (textMode) {
   addEventListener('hashchange', openLink);
   openLink();
 }
-if (!phone && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register(new URL('sw.js', ROOT));
+if (!phone && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register(new URL('sw.js', ROOT)).catch(() => {}); // only needed offline

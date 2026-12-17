@@ -148,6 +148,25 @@ export function steady(el, { w, h, lift, sway, show, fire }) {
   };
 }
 
+// Boards: a finger can slide to the right square, seeing what it would do, and play it
+// by letting go. Sliding off the board calls it off.
+export function press(svg, { hover, choose }) {
+  let id = null, node = null;
+  const look = n => {
+    if (n === node) return;
+    node?.classList.remove('aimed');
+    node = n;
+    node?.classList.add('aimed');
+    hover(node ? +node.dataset.at : null);
+  };
+  const find = e => { const n = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('[data-at]'); return n && svg.contains(n) ? n : null; };
+  svg.style.touchAction = 'none';
+  svg.onpointerdown = e => { if (id !== null) return; id = e.pointerId; hold(svg, e); look(find(e)); };
+  svg.onpointermove = e => { if (e.pointerId === id) look(find(e)); };
+  svg.onpointerup = e => { if (e.pointerId !== id) return; id = null; const n = node; look(null); if (n) choose(+n.dataset.at); };
+  svg.onpointercancel = e => { if (e.pointerId === id) { id = null; look(null); } };
+}
+
 // Pool: the table only turns the stick. A tap points it at that spot; a drag turns it
 // from where it is, at half speed, so small corrections are easy and the finger can
 // stay clear of the ball being aimed at.
@@ -195,13 +214,15 @@ export function aimAround(el, center, aim, turn, { grab, drag, drop, limit = a =
     e.preventDefault();
     set(angle + way * (e.shiftKey ? .003 : .03));
   };
+  return { nudge: by => set(angle + by) };
 }
 
 // The bar beside the table: pull down for power, let go to shoot, slide back up to cancel.
-export function powerBar(el, change, shoot) {
+// mark: a notch to show, such as the power used last time.
+export function powerBar(el, change, shoot, mark = null) {
   const bar = document.createElement('div');
   bar.className = 'cue-bar';
-  bar.innerHTML = '<i></i><b></b>';
+  bar.innerHTML = `<i></i>${mark === null ? '' : `<u style="--at:${mark}"></u>`}<b></b>`;
   bar.tabIndex = 0;
   bar.setAttribute('role', 'slider');
   bar.setAttribute('aria-label', 'Power. Enter shoots.');

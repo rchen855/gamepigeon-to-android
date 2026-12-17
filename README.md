@@ -100,6 +100,7 @@ npm run playtest    # a robot plays through the real screens
 |---|---|
 | `docs/games.js` | List of games, and the rules of the first eight |
 | `docs/modes.js` | Variations, carried by the first letter of a game's id |
+| `docs/hints.js` | Previews under the finger, dart finishes, looking back |
 | `docs/solver.js` | Finds the words nobody spotted |
 | `docs/rules-action.js`, `rules-more.js` | Rules of the rest |
 | `docs/play-action.js`, `play-more.js` | Their screens and controls |

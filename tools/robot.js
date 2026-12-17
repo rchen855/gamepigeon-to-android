@@ -65,7 +65,15 @@ const pieces = () => { // chess and checkers, by tapping and by dragging
   if (good && saved().moves.length === n && !$('.promote')) problems.push(`${saved().code}: dragging to a legal square did nothing`);
   if (!$('.board').inert && $('.board .lifted')) problems.push(`${saved().code}: a dragged piece was left behind`);
 };
-const taps = () => { const c = $$('.board [data-at]'); const to = c.filter(n => n.querySelector('.hint,.ring')); click(any(to.length && rnd() < .9 ? to : c)); };
+const taps = () => {
+  const c = $$('.board [data-at]'), to = c.filter(n => n.querySelector('.hint,.ring')), code = saved().code;
+  if (['ch', 'ck'].includes(code) || rnd() < .2) return click(any(to.length && rnd() < .9 ? to : c)); // as a screen reader would
+  // slide onto it from somewhere else; now and then off the board, which must do nothing
+  const s = $('.board svg'), off = rnd() < .08, a = middle(any(c)), b = off ? [-40, -40] : middle(any(c)), n = saved().moves.length;
+  fire(s, 'pointerdown', ...a); fire(s, 'pointermove', ...b); fire(s, 'pointerup', ...b);
+  if (off && saved().moves.length !== n) problems.push(`${code}: sliding off the board should cancel`);
+  if (code === 'gm' && $('.choices .main') && rnd() < .7) click($('.choices .main'));
+};
 const pool = () => {
   const { place } = stateNow();
   { // line up a random ball with a random pocket
@@ -220,6 +228,14 @@ async function match(code, most, mode) {
     await until(() => id().length === 8 && saved()?.moves.length === g.moves.length, 'link to open');
     if (rnd() < .3 && $('.actions button')?.textContent === 'Skip') click($('.actions button'));
     await until(() => !/Watch/.test($('.status').textContent) && ($('.status').textContent || $('.ready')), 'replay');
+    const again = $$('.actions button').find(b => b.textContent === 'Watch again');
+    if (again && rnd() < .2) {
+      const n = saved().moves.length, said = $('.status').textContent;
+      click(again);
+      await until(() => !/Watch/.test($('.status').textContent) && $('.status').textContent, 'second replay');
+      if (saved().moves.length !== n || $('.status').textContent !== said) problems.push(`${code}: watching again changed the game: "${said}" / "${$('.status').textContent}"`);
+      report.rewatched = (report.rewatched ?? 0) + 1;
+    }
     if (saved().seat !== who) problems.push(`${code}: wrong seat after opening the link`);
     if (st.winner !== null) {
       const theirs = $('.status').textContent;
