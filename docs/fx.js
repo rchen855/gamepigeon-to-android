@@ -218,11 +218,10 @@ export function aimAround(el, center, aim, turn, { grab, drag, drop, limit = a =
 }
 
 // The bar beside the table: pull down for power, let go to shoot, slide back up to cancel.
-// mark: a notch to show, such as the power used last time.
-export function powerBar(el, change, shoot, mark = null) {
+export function powerBar(el, change, shoot) {
   const bar = document.createElement('div');
   bar.className = 'cue-bar';
-  bar.innerHTML = `<i></i>${mark === null ? '' : `<u style="--at:${mark}"></u>`}<b></b>`;
+  bar.innerHTML = '<i></i><b></b>';
   bar.tabIndex = 0;
   bar.setAttribute('role', 'slider');
   bar.setAttribute('aria-label', 'Power. Enter shoots.');

@@ -3,7 +3,7 @@
 // that is always written with textContent.
 import * as M from './rules-more.js';
 import { allWords } from './solver.js';
-import { sound, pause, shout, calm, press } from './fx.js';
+import { sound, pause, shout, calm } from './fx.js';
 
 const other = p => 1 - p;
 const range = n => Array.from({ length: n }, (_, i) => i);
@@ -33,11 +33,6 @@ function water(o, n, { ships = [], seen, last, tap, label }) {
   return `<g aria-label="${label}">${cells}${ships.map(([cells, cls]) => shipShape(cells, o, n, cls)).join('')}${marks}</g>`;
 }
 const setting = (s, seat) => s.ships[seat].length < s.fleet.length;
-// Their fleet as little boats: filled while afloat, crossed out once sunk.
-const toFind = (s, foe) => `<g class="to-find" aria-label="Their ships still afloat: ${s.ships[foe].filter(c => !M.isSunk(s, foe, c)).map(c => c.length).join(', ')}">${s.ships[foe].map((cells, i) => {
-  const y = 109 + i * 5, w = cells.length * 4.4 - .6, sunk = M.isSunk(s, foe, cells);
-  return `<rect x="80" y="${y}" width="${w}" height="3.4" rx="1.7" class="${sunk ? 'gone-ship' : `p${foe}`}"/>${sunk ? `<path d="M79 ${y + 1.7}h${w + 2}" class="strike"/>` : ''}`;
-}).join('')}</g>`;
 const seaBattle = {
   draw({ s, seat, mine, watching, local }) {
     const foe = other(seat), own = s.ships[seat], n = s.size, BIG = { x: 0, y: 0, k: 100 / n }, SMALL = { x: 25, y: 108, k: 50 / n };
@@ -51,7 +46,7 @@ const seaBattle = {
     const theirs = s.ships[foe].filter(c => s.winner !== null || M.isSunk(s, foe, c)).map(c => [c, `p${foe} ${M.isSunk(s, foe, c) ? 'sunk' : ''}`]);
     const foeMap = o => water(o, n, { ships: theirs, seen: s.seen[foe], tap: mine && o === BIG, last: mine ? s.last : null, label: 'Their water' });
     return svg('-1 -1 102 168', 'Sea Battle', (watching ? mineMap(BIG) + foeMap(SMALL) : foeMap(BIG) + mineMap(SMALL))
-      + `<text x="22" y="134" class="side">${watching ? 'Theirs' : 'Yours'}</text>${watching ? '' : toFind(s, foe)}`);
+      + `<text x="22" y="134" class="side">${watching ? 'Theirs' : 'Yours'}</text>`);
   },
   arm(el, v, api) { if (setting(v.s, v.seat)) arrange(el, v, api); else target(el, v, api); },
   buttons: (s, { seat, local }) => setting(s, seat)
@@ -164,22 +159,12 @@ const filler = {
     }).join('');
     const pots = range(M.FILL.colors).map(c => {
       const on = legal.includes(c), x = 6.5 + c * 13.4;
-      return `<g ${on ? `class="tap" data-at="${c}" role="button" tabindex="0"` : 'class="off"'} aria-label="${['Red', 'Yellow', 'Green', 'Blue', 'Purple', 'Grey'][c]}"><rect x="${x - 6}" y="75" width="12" height="14" class="hit"/><circle cx="${x}" cy="82" r="5.6" fill="${PAINT[c]}" class="pot"/>${on ? `<text x="${x}" y="83.7" class="gain-n">+${M.filler.apply(s, c).got.length}</text>` : `<path d="${MARK[c]}" transform="translate(${x} 82)" class="mark"/>`}</g>`;
+      return `<g ${on ? `class="tap" data-at="${c}" role="button" tabindex="0"` : 'class="off"'} aria-label="${['Red', 'Yellow', 'Green', 'Blue', 'Purple', 'Grey'][c]}"><rect x="${x - 6}" y="75" width="12" height="14" class="hit"/><circle cx="${x}" cy="82" r="5.6" fill="${PAINT[c]}" class="pot"/><path d="${MARK[c]}" transform="translate(${x} 82)" class="mark"/></g>`;
     }).join('');
     return svg('0 0 80 90', 'Filler board', cells + pots);
   },
-  arm(el, v, api) {
-    onTap(el, (t, e) => { const c = t.closest('[data-at]'); if (c && (e.type === 'keydown' || e.detail === 0)) api.commit(+c.dataset.at); });
-    const root = el.querySelector('svg');
-    root.insertAdjacentHTML('beforeend', '<g class="preview"></g>');
-    press(root, {
-      hover(color) { // outlines the squares that colour would take
-        root.lastChild.innerHTML = color === null ? '' : M.filler.apply(v.s, color).got.map(c => { const q = v.seat === 1 ? M.FILL.w * M.FILL.h - 1 - c : c; return `<rect x="${q % M.FILL.w * 10 + .6}" y="${Math.floor(q / M.FILL.w) * 10 + .6}" width="8.8" height="8.8" rx="1" class="would"/>`; }).join('');
-      },
-      choose: c => api.commit(c),
-    });
-  },
-  how: 'Pick a colour. The number is how many squares it takes. Press and hold to see which.',
+  arm(el, v, api) { onTap(el, t => { const c = t.closest('[data-at]'); if (c) api.commit(+c.dataset.at); }); },
+  how: 'Pick a colour. Your corner turns that colour and takes every touching square of it.',
   tally: M.held,
   rules: 'You start in the bottom-left corner. Each turn you change colour and absorb the neighbours that match. You cannot pick either player\'s current colour. Most squares wins.',
 };
@@ -465,12 +450,10 @@ const wordBites = {
 // ================================================================ 20 Questions
 const tidy = t => t.normalize('NFKD').toLowerCase().replace(/[‘’]/g, '\'').replace(/\s+/g, ' ')
   .split('').filter(c => M.CHARS.includes(c)).join('').trimStart();
-const IDEAS = ['Is it a person?', 'Is it alive?', 'Is it a place?', 'Can you hold it?', 'Is it in most homes?', 'Is it bigger than a car?', 'Can you eat it?', 'Does it use electricity?', 'Is it found outdoors?', 'Is it made of metal?'];
-const ideas = s => { const asked = new Set(s.log.map(l => l.q)); return s.log.length >= 17 ? [] : IDEAS.filter(q => !asked.has(tidy(q))).slice(0, 3); };
 const twenty = {
   draw({ s, seat, mine }) {
     const asking = mine && s.phase !== 'answer';
-    return `<p class="secret"></p><ol class="log"></ol>${asking ? `<form class="ask"><label>${s.phase === 'secret' ? 'Your secret' : `Question ${s.log.length + 1}`}<input type="text" maxlength="${M.LONGEST[s.phase]}" autocomplete="off" enterkeyhint="done" placeholder="${s.phase === 'secret' ? 'a penguin' : 'Is it alive?'}"></label><button class="main">${s.phase === 'secret' ? 'Keep it secret' : 'Ask'}</button>${s.phase === 'ask' ? `<div class="chips">${ideas(s).map(q => `<button type="button" class="plain" data-idea>${q}</button>`).join('')}</div>` : ''}</form>` : ''}`;
+    return `<p class="secret"></p><ol class="log"></ol>${asking ? `<form class="ask"><label>${s.phase === 'secret' ? 'Your secret' : `Question ${s.log.length + 1}`}<input type="text" maxlength="${M.LONGEST[s.phase]}" autocomplete="off" enterkeyhint="done" placeholder="${s.phase === 'secret' ? 'a penguin' : 'Is it alive?'}"></label><button class="main">${s.phase === 'secret' ? 'Keep it secret' : 'Ask'}</button></form>` : ''}`;
   },
   arm(el, { s, local }, api) {
     const form = el.querySelector('form');
@@ -478,8 +461,6 @@ const twenty = {
     const input = form.querySelector('input');
     input.value = local.text ?? '';
     input.oninput = () => { local.text = input.value; };
-    // These fill the box in, ready to change or send.
-    form.querySelectorAll('[data-idea]').forEach(b => { b.onclick = () => { input.value = local.text = b.textContent; input.focus(); }; });
     form.onsubmit = e => {
       e.preventDefault();
       const text = tidy(input.value).trimEnd().slice(0, M.LONGEST[s.phase]);

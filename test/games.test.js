@@ -6,7 +6,7 @@ import * as A from '../docs/rules-action.js';
 import * as M from '../docs/rules-more.js';
 import { SEEDS } from '../docs/modes.js';
 import { allWords } from '../docs/solver.js';
-import { checkout, lastRun, PREVIEW } from '../docs/hints.js';
+import { lastRun, PREVIEW } from '../docs/hints.js';
 
 const rng = seed => A.random(seed);
 const shot = (dx, dy, power) => A.packShot(dx, dy, power);
@@ -185,18 +185,6 @@ test('darts: bust goes back, exact finish wins', () => {
   s = run(A.darts, s, [0, 0, 0]);
   assert.equal(s.turn, 0);
   assert.equal(play(A.darts, s, one).winner, 0);
-});
-test('darts: every suggested finish really adds up, and none is missed', () => {
-  const worth = n => n === 'Bullseye' ? 50 : +n.replace(/\D/g, '') * ({ D: 2, T: 3 }[n[0]] ?? 1);
-  const singles = new Set([50, 25]);
-  for (let n = 1; n <= 20; n++) for (const k of [1, 2, 3]) singles.add(n * k);
-  for (let left = 1; left <= 101; left++) for (const darts of [1, 2, 3]) {
-    const way = checkout(left, darts);
-    if (way) { assert.ok(way.names.length <= darts); assert.equal(way.names.reduce((a, n) => a + worth(n), 0), left); }
-    else if (darts === 1) assert.ok(!singles.has(left), `${left}`);
-    else assert.ok(![...singles].some(a => checkout(left - a, darts - 1)), `${left} in ${darts}`);
-  }
-  assert.deepEqual(checkout(40, 3).names, ['20', '20']);
 });
 test('previews can be drawn for every legal move, and change nothing', () => {
   for (const code of Object.keys(PREVIEW)) for (let seed = 0; seed < 5; seed++) {

@@ -1,6 +1,6 @@
 // Draws a game state as an SVG string. Anything tappable carries data-at.
 // Only numbers and fixed strings go into the markup, never text from a link.
-import { GAMES, GOMOKU_SIZE, CUPS, inCheck, landing } from './games.js';
+import { GOMOKU_SIZE, CUPS, inCheck, landing } from './games.js';
 
 const other = p => 1 - p;
 const range = n => Array.from({ length: n }, (_, i) => i);
@@ -34,8 +34,7 @@ const reversi = ({ s, legal }) => svg(80, 80, 'Reversi board', range(64).map(i =
   const x = i % 8 * 10, y = (i >> 3) * 10, v = s.board[i], can = legal.includes(i);
   const cell = `<rect x="${x + .3}" y="${y + .3}" width="9.4" height="9.4" rx="1" class="cell"/>`
     + (v !== null ? disc(x + 5, y + 5, 3.9, v, i === s.last ? 'last' : s.flipped?.includes(i) ? 'flip' : '')
-      // The number is how many discs it would flip.
-      : can ? `<circle cx="${x + 5}" cy="${y + 5}" r="2.3" class="hint"/><text x="${x + 5}" y="${y + 6.2}" class="flips">${GAMES.rv.apply(s, i).flipped.length}</text>` : '');
+      : can ? `<circle cx="${x + 5}" cy="${y + 5}" r="1.2" class="hint"/>` : '');
   return tap(i, `Place at ${cellName(i)}`, cell, can);
 }).join(''));
 
@@ -75,7 +74,7 @@ function dots({ s, legal }) {
 }
 
 // Shared by chess and checkers: pick a piece, then a square.
-function squares({ s, legal, seat, sel, must }, name, pieceName, piece) {
+function squares({ s, legal, seat, sel }, name, pieceName, piece) {
   const from = new Set(legal.map(m => m >> 6)), to = new Set(legal.filter(m => m >> 6 === sel).map(m => m & 63));
   const moved = s.last === null ? [] : [s.last >> 6, s.last & 63];
   const at = i => { const v = seat === 1 ? 63 - i : i; return [v % 8 * 10, (v >> 3) * 10]; };
@@ -90,7 +89,6 @@ function squares({ s, legal, seat, sel, must }, name, pieceName, piece) {
     const shade = (i % 8 + (i >> 3)) % 2 ? 'dark' : 'light';
     const shape = `<rect data-sq="${i}" x="${x}" y="${y}" width="10" height="10" class="${shade} ${moved.includes(i) ? 'moved' : ''} ${i === sel ? 'sel' : ''}"/>`
       + (p ? `<g data-man="${i}">${slide(i, piece(p, x + 5, y + 5, i))}</g>` : '')
-      + (must && from.has(i) && i !== sel ? `<circle cx="${x + 5}" cy="${y + 5}" r="4.5" class="must"/>` : '')
       + (to.has(i) ? `<circle cx="${x + 5}" cy="${y + 5}" r="${p ? 4.5 : 1.4}" class="${p ? 'ring' : 'hint'}"/>` : '');
     return tap(i, cellName(i) + (p ? `, ${pieceName(p)}` : ''), shape, from.has(i) || to.has(i));
   }).join(''));
@@ -98,7 +96,7 @@ function squares({ s, legal, seat, sel, must }, name, pieceName, piece) {
 
 const isJump = m => Math.abs((m >> 9) - ((m & 63) >> 3)) === 2;
 export const mustJump = legal => legal.length > 0 && legal.every(isJump);
-const checkers = v => squares({ ...v, must: mustJump(v.legal) }, 'Checkers',
+const checkers = v => squares(v, 'Checkers',
   p => `${p.who ? 'blue' : 'orange'} ${p.king ? 'king' : 'man'}`,
   (p, x, y) => disc(x, y, 3.9, p.who) + (p.king
     ? `<path d="M${x - 2.2} ${y + 1.5}v-3l1.2 1.2l1 -2l1 2l1.2 -1.2v3z" class="crown"/>`
@@ -128,7 +126,7 @@ export function captured(s, seat) {
 // Table seen from the thrower's end: grid row 63 is the far edge.
 export const PONG = { w: 74, h: 104, tee: { x: 37, y: 90 } };
 export const pongSpot = (x, y) => ({ x: x + 5, y: 70 - y });
-function pong({ s, seat, over, missed }) {
+function pong({ s, seat, over }) {
   const shown = s.winner !== null ? s.winner : s.turn;
   const rack = CUPS.map((c, i) => {
     const { x, y } = pongSpot(c.x2 / 2, c.y);
@@ -138,10 +136,8 @@ function pong({ s, seat, over, missed }) {
   }).join('');
   const ready = !over && s.turn === seat;
   const ball = ready ? `<circle cx="${PONG.tee.x}" cy="${PONG.tee.y}" r="2.4" class="ball"/>` : '';
-  // Where your last miss came down, to correct from.
-  const spot = ready && missed ? pongSpot(missed.x, missed.y) : null, trace = spot ? `<path d="M${spot.x - 1.4} ${spot.y - 1.4}l2.8 2.8m0 -2.8l-2.8 2.8" class="trace"/>` : '';
   return svg(PONG.w, PONG.h, 'Cup Pong table',
-    `<rect x="3" y="2" width="68" height="78" rx="2" class="table"/><path d="M37 2V80" class="mid"/>${rack}${trace}<path id="aim" class="aim"/><g id="ball">${ball}</g>`);
+    `<rect x="3" y="2" width="68" height="78" rx="2" class="table"/><path d="M37 2V80" class="mid"/>${rack}<g id="ball">${ball}</g>`);
 }
 
 export const draw = { cp: pong, c4: four, ch: chess, ck: checkers, rv: reversi, db: dots, mc: mancala, gm: gomoku };
