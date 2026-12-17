@@ -217,7 +217,6 @@ export const nineBall = {
 // ================================================================ Knockout
 export const iceHalf = round => Math.max(12, 28 - 2 * Math.max(0, round - 1));
 const pucksOf = (s, p) => range(4).map(i => i + p * 4).filter(i => s.pucks[i]);
-export const nextPuck = s => pucksOf(s, s.turn)[s.plan[s.turn].length];
 export function knockoutRound(s, plan, tick) {
   const half = iceHalf(s.round);
   const discs = [0, 1].flatMap(p => pucksOf(s, p).map((i, k) => {
@@ -273,12 +272,16 @@ export const paintball = {
 };
 
 // ================================================================ Shuffleboard
-export const LANE = { w: 30, h: 90, start: { x: 15, y: 84 }, r: 2.2, zones: [[8, 4], [18, 3], [30, 2], [50, 1]] };
+// A move is a shot plus where along the line the puck starts, 0 to 63.
+export const LANE = { w: 30, h: 90, y: 84, r: 2.2, zones: [[8, 4], [18, 3], [30, 2], [50, 1]] };
 export const puckPoints = b => b ? (LANE.zones.find(([y]) => b.y < y)?.[1] ?? 0) : 0;
+const SHOT = 262144; // one more than the largest packed shot
+export const laneStart = place => ({ x: 4 + place * 22 / 63, y: LANE.y });
+export const packLane = (place, shot) => place * SHOT + shot;
 export function shuffleShot(s, m, tick) {
-  const { x, y, power } = unpackShot(m), v = .25 + power * 1.75;
+  const { x, y, power } = unpackShot(m % SHOT), v = .25 + power * 1.75;
   const discs = s.pucks.flatMap((b, i) => b ? [{ i, who: b.who, x: b.x, y: b.y, vx: 0, vy: 0, r: LANE.r }] : []);
-  discs.push({ i: s.pucks.length, who: s.turn, ...LANE.start, vx: x * v, vy: y * v, r: LANE.r });
+  discs.push({ i: s.pucks.length, who: s.turn, ...laneStart(Math.floor(m / SHOT)), vx: x * v, vy: y * v, r: LANE.r });
   slide(discs, { friction: .019, after(b) { if (b.x < 0 || b.x > LANE.w || b.y < 0 || b.y > LANE.h) b.out = true; } }, tick);
   const pucks = Array(s.pucks.length + 1).fill(null);
   for (const b of discs) if (!b.out && b.y < 76) pucks[b.i] = { who: b.who, x: b.x, y: b.y }; // short ones are cleared away
@@ -286,10 +289,10 @@ export function shuffleShot(s, m, tick) {
 }
 export const laneScore = (s, p) => s.pucks.reduce((n, b) => n + (b?.who === p ? puckPoints(b) : 0), 0);
 export const shuffleboard = {
-  name: 'Shuffleboard', width: 3, undo: false,
+  name: 'Shuffleboard', width: 4, undo: false,
   init: () => ({ turn: 0, winner: null, pucks: [], last: null }),
   legal: () => null,
-  check: (s, m) => hasPower(s, m) && unpackShot(m).y < -.2,
+  check: (s, m) => hasPower(s, m) && unpackShot(m % SHOT).y < -.2,
   apply(s, m) {
     const next = { turn: other(s.turn), winner: null, pucks: shuffleShot(s, m), last: m };
     if (next.pucks.length === 8) next.winner = byScore(laneScore(next, 0), laneScore(next, 1));
@@ -403,7 +406,7 @@ export const tanks = {
       const t = (x - c) / w;
       return h + a * Math.max(0, 1 - t * t);
     }, 9));
-    return { turn: 0, winner: null, seed, ground, tanks: [8 + Math.floor(rnd() * 12), 80 + Math.floor(rnd() * 12)], lives: [4, 4], shots: 0, wind: windFor(seed, 0), last: null };
+    return { turn: 0, winner: null, seed, ground, tanks: [8 + Math.floor(rnd() * 12), 80 + Math.floor(rnd() * 12)], lives: [4, 4], shots: 0, wind: windFor(seed, 0), aims: [null, null], last: null };
   },
   legal: () => null,
   check: hasPower,
@@ -417,7 +420,7 @@ export const tanks = {
     }
     const lives = s.lives.map((n, p) => Math.max(0, n - hit.damage[p])), shots = s.shots + 1;
     const over = lives.includes(0) || shots >= 60;
-    return { ...s, turn: other(s.turn), winner: over ? byScore(lives[0], lives[1]) : null, ground, lives, shots, wind: windFor(s.seed, shots), last: { m, ...hit } };
+    return { ...s, turn: other(s.turn), winner: over ? byScore(lives[0], lives[1]) : null, ground, lives, shots, aims: s.aims.map((a, p) => p === s.turn ? m : a), wind: windFor(s.seed, shots), last: { m, ...hit } };
   },
 };
 

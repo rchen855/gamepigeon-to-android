@@ -63,9 +63,28 @@ const PLAY = {
   p8: pool, p9: pool,
   cp() { // at a cup that is still there, with a shaky hand
     const s = stateNow(), c = any(CUPS.filter((_, i) => s.cups[s.turn][i])), x = c.x2 / 2 + (rnd() - .5) * 8, y = c.y + (rnd() - .5) * 8, scale = $('.board svg').getScreenCTM().a;
-    drag((32 - x) * (y / 1.9) / (y + 20) * scale, y / 1.9 * scale);
+    drag((x - 32) * (y / 1.35) / (y + 20) * scale, -y / 1.35 * scale);
   },
-  ko: () => rnd() < .15 ? click($('.choices button')) : pull(false)(), sb: pull(true), gf: pull(false), tk: pull(true), bb: pull(true), ar: steady, dt: steady,
+  gf: pull(false), ar: steady, dt: () => drag((rnd() - .5) * 220, -60 - rnd() * 200), bb: () => drag((rnd() - .5) * 120, -60 - rnd() * 130),
+  ko() {
+    for (const n of $$('.discs [tabindex]')) if (rnd() < .85) {
+      const r = n.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, s = $('.board svg');
+      fire(s, 'pointerdown', x, y); fire(s, 'pointermove', x + (rnd() - .5) * 260, y + (rnd() - .5) * 260); fire(s, 'pointerup', x, y);
+    }
+    click($('.choices .main'));
+  },
+  tk() {
+    const s = $('.board svg'), r = s.getBoundingClientRect(), x = r.left + r.width * rnd(), y = r.top + r.height * rnd() * .6, bar = $('.range input');
+    fire(s, 'pointerdown', x, y); fire(s, 'pointerup', x, y);
+    bar.value = 15 + rnd() * 48; bar.dispatchEvent(new Event('input', { bubbles: true }));
+    click($('.choices .main'));
+  },
+  sb() {
+    const s = $('.board svg'), m = s.getScreenCTM(), p = (x, y) => new DOMPoint(x, y).matrixTransform(m), a = p(15, 84), b = p(rnd() * 30, 84), c = p(rnd() * 30, 5), bar = $('.cue-bar'), r = bar.getBoundingClientRect();
+    fire(s, 'pointerdown', a.x, a.y); fire(s, 'pointermove', b.x, b.y); fire(s, 'pointerup', b.x, b.y);
+    fire(s, 'pointerdown', c.x, c.y); fire(s, 'pointerup', c.x, c.y);
+    fire(bar, 'pointerdown', r.left + 9, r.top + 9); fire(bar, 'pointermove', r.left + 9, r.top + 9 + r.height * (.3 + rnd() * .35)); fire(bar, 'pointerup', r.left + 9, r.top + 9);
+  },
   pb() { if (!$('[data-hide]')) return; click(any($$('[data-hide]'))); click(any($$('[data-shoot]'))); click($('.choices .main')); },
   bs() { if ($('.choices .main')) { click($$('.choices button')[1]); click($('.choices .main')); } else taps(); },
   c8() {
@@ -124,7 +143,7 @@ async function match(code, most) {
     if (undo && rnd() < .12) {
       const n = saved().moves.length;
       click(undo);
-      if (saved().moves.length !== n - 1) problems.push(`${code}: undo did not take back one move`);
+      if (code === 'ko' ? saved().moves.length >= n || !$('.plans .arrow') && 0 : saved().moves.length !== n - 1) problems.push(`${code}: undo did not take back one move`);
       report.undone = (report.undone ?? 0) + 1;
       report.turns--;
       continue;

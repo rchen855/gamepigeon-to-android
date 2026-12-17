@@ -5,7 +5,7 @@ import { GAMES, replay, seedOf } from './games.js';
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 // Longer than any real game. Shots take the most work to replay, so fewer of those.
-const MAX_MOVES = { 1: 2500, 2: 2000, 3: 800 };
+const MAX_MOVES = { 1: 2500, 2: 2000, 3: 800, 4: 100 };
 
 export const encodeMoves = (moves, width) => moves.map(m => {
   let out = '';

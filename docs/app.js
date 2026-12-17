@@ -295,6 +295,7 @@ async function show(id, { seenUpTo = null, note = '', g = load(id), push = false
       const row = el('div', 'choices');
       for (const [text, what, main] of ui.buttons(s, v)) {
         const b = button(text, main ? 'main' : 'plain', () => {
+          if (busy) return;
           const m = typeof what === 'function' ? what(api) : what;
           if (m !== undefined) commit(m);
         });
@@ -310,7 +311,14 @@ async function show(id, { seenUpTo = null, note = '', g = load(id), push = false
       }
     } else if (!mine && !waiting && mineLast) sendBox(actions, over, unsent);
     if (unsent && mineLast && canUndo(game, states.at(-2))) {
-      actions.append(button('Undo', 'plain', () => { g.moves.pop(); states.pop(); sel = null; save(id, g); refresh(); }));
+      actions.append(button('Undo', 'plain', () => {
+        const plan = [];
+        do { plan.unshift(g.moves.pop()); states.pop(); } while (ui.batch && state().plan[g.seat].length);
+        if (ui.batch) local.plan = plan; // back on the board, ready to adjust
+        sel = null;
+        save(id, g);
+        refresh();
+      }));
     }
     if (over) {
       actions.append(button('Rematch', actions.querySelector('.main') ? 'plain' : 'main', () => start(g.code, g.to, g.name)));
@@ -327,10 +335,10 @@ async function show(id, { seenUpTo = null, note = '', g = load(id), push = false
     save(id, g);
     const next = state();
     if (!ui.seconds) for (const k of Object.keys(local)) delete local[k];
-    if (ui.animate && list.length === 1) {
+    if (ui.animate && (list.length === 1 || ui.batch)) {
       setBusy(true);
       $('.actions').inert = true;
-      try { await ui.animate(box, fromView, next, list[0]); } catch (e) { console.error(e); } // a drawing slip must not lose the turn
+      try { await ui.animate(box, list.length > 1 ? view(added.at(-2), false) : fromView, next, list.at(-1)); } catch (e) { console.error(e); } // a drawing slip must not lose the turn
       if (me !== run) return;
       setBusy(false);
       $('.actions').inert = false;

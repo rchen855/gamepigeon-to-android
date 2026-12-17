@@ -210,9 +210,14 @@ svg .mark { stroke: #ffffffd0; stroke-width: .8; fill: none; stroke-linecap: rou
 .ask { display: grid; gap: .7rem; margin-top: .9rem; } .ask input { display: block; width: 100%; margin-top: .3rem; font-size: 1rem; padding: .8rem; border-radius: 10px; border: 1px solid #ffffff40; background: var(--deep); }
 
 /* pool: room for the power bar, kept even when it is not showing so nothing jumps */
-.board.g-p8, .board.g-p9 { padding-right: 3.5rem; }
+.board.g-p8, .board.g-p9, .board.g-sb { padding-right: 3.5rem; }
 .cue-bar { --power: 0; position: absolute; right: 0; top: 0; bottom: 0; width: 3rem; border-radius: 1.5rem; background: var(--deep); border: 1px solid #ffffff40; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; overflow: hidden; }
 .cue-bar i { position: absolute; inset: 0 0 auto; height: calc(3rem + var(--power) * (70% - 1rem)); background: color-mix(in srgb, #ff5a3c calc(var(--power) * 100%), var(--gold)); border-radius: inherit; }
 .cue-bar b { position: absolute; left: 0; right: 0; top: calc(.85rem + var(--power) * (70% - 1rem)); text-align: center; font-size: .85rem; color: var(--ink); pointer-events: none; }
 .board .cue-bar:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 .board svg:focus:not(:focus-visible), .cue-bar:focus:not(:focus-visible) { outline: none; }
+.range { display: flex; align-items: center; gap: .8rem; margin-top: .8rem; font-weight: 700; }
+.range input { flex: 1; min-width: 0; height: 2.75rem; accent-color: var(--gold); touch-action: none; }
+.range b { min-width: 2.2rem; text-align: right; font-variant-numeric: tabular-nums; }
+.g-sb .guide { stroke: #3b2412; opacity: .45; }
+.g-ko [data-d]:focus-visible { outline: none; } .g-ko [data-d]:focus-visible > :first-child { stroke: #1c2b29; stroke-width: 1; }

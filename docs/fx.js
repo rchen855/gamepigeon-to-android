@@ -63,16 +63,21 @@ const pointIn = svg => e => {
 };
 const hold = (svg, e) => { try { svg.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ } };
 
-// Pull back anywhere and let go. show(pull) draws the aim, or clears it when null;
-// fire(pull) shoots. Letting go near the start cancels.
-export function sling(el, { max, min = 3, show, fire, start = { dx: 0, dy: 1 } }) {
+// Drag anywhere and let go: backwards like a slingshot, or forwards as a flick.
+// show(drag) draws the aim, or clears it when null; fire(drag) shoots. Letting go
+// near the start cancels. meter: false hides the power bar.
+export function sling(el, { max, min = 3, show, fire, start = { dx: 0, dy: 1 }, meter: bar = true }) {
   const svg = el.querySelector('svg'), point = pointIn(svg), meter = document.createElement('div');
   meter.className = 'power';
   meter.innerHTML = '<i></i>';
-  el.append(meter);
+  if (bar) el.append(meter);
+  let notch = 0;
   let id = null, from = null, pull = null, keys = null, done = false;
   const set = p => {
     pull = p && p.len >= min ? p : null;
+    const step = pull ? Math.round(pull.power * 12) : 0;
+    if (bar && step !== notch) navigator.vibrate?.(4); // a faint click as the power changes
+    notch = step;
     meter.classList.toggle('on', !!pull);
     meter.firstChild.style.height = `${pull ? pull.power * 100 : 0}%`;
     show(pull);
@@ -140,16 +145,20 @@ export function steady(el, { w, h, lift, sway, show, fire }) {
 // Pool: the table only turns the stick. A tap points it at that spot; a drag turns it
 // from where it is, at half speed, so small corrections are easy and the finger can
 // stay clear of the ball being aimed at.
-export function aimAround(el, center, aim, turn) {
+// grab(point) may claim a touch, for instance to move a puck; then drag(point) gets it.
+// limit(angle) keeps the aim inside what the game allows.
+export function aimAround(el, center, aim, turn, { grab, drag, limit = a => a } = {}) {
   const svg = el.querySelector('svg'), point = pointIn(svg);
   let id = null, down = null, last = 0, moved = false, angle = Math.atan2(aim.y, aim.x);
-  const set = a => { angle = a; turn({ x: Math.cos(a), y: Math.sin(a) }); };
+  let held = false;
+  const set = a => { angle = limit(Math.atan2(Math.sin(a), Math.cos(a))); turn({ x: Math.cos(a), y: Math.sin(a) }); };
   const around = p => Math.atan2(p.y - center.y, p.x - center.x);
   svg.style.touchAction = 'none';
   svg.onpointerdown = e => {
     if (id !== null) return;
     const p = point(e);
     if (!p) return;
+    held = !!grab?.(p);
     id = e.pointerId; moved = false; last = around(p); down = { x: e.clientX, y: e.clientY };
     hold(svg, e);
   };
@@ -157,6 +166,7 @@ export function aimAround(el, center, aim, turn) {
     if (e.pointerId !== id) return;
     const p = point(e);
     if (!p) return;
+    if (held) return drag(p);
     if (!moved && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 8) return; // still a tap
     const now = around(p);
     if (moved) set(angle + Math.atan2(Math.sin(now - last), Math.cos(now - last)) / 2);
@@ -166,7 +176,7 @@ export function aimAround(el, center, aim, turn) {
     if (e.pointerId !== id) return;
     id = null;
     const p = point(e);
-    if (!moved && p && Math.hypot(p.x - center.x, p.y - center.y) > .5) set(around(p));
+    if (!held && !moved && p && Math.hypot(p.x - center.x, p.y - center.y) > .5) set(around(p));
   };
   svg.onpointercancel = e => { if (e.pointerId === id) id = null; };
   svg.tabIndex = 0;

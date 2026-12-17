@@ -186,10 +186,14 @@ test('knockout: plans stay secret until both are in, standing still is safe', ()
 });
 test('shuffleboard: zones score, sides are out', () => {
   const g = A.shuffleboard, r = rng(3), seen = new Set();
-  for (let p = .02; p <= 1; p += .02) { const s = play(g, g.init(), shot(0, -1, p)); seen.add(s.pucks[0] ? A.puckPoints(s.pucks[0]) : 'out'); }
+  for (let p = .02; p <= 1; p += .02) { const s = play(g, g.init(), A.packLane(32, shot(0, -1, p))); seen.add(s.pucks[0] ? A.puckPoints(s.pucks[0]) : 'out'); }
   assert.deepEqual([...seen].map(String).sort(), ['0', '1', '2', '3', '4', 'out']);
   assert.ok(!g.check(g.init(), shot(0, 1, .5)), 'no shooting backwards');
-  assert.ok(r);
+  for (const place of [0, 20, 63]) {
+    const s = play(g, g.init(), A.packLane(place, shot(0, -1, .6)));
+    assert.ok(Math.abs(s.pucks[0].x - A.laneStart(place).x) < .01, 'starts where it was put');
+  }
+  for (let i = 0; i < 50; i++) assert.ok(A.laneStart(Math.floor(r() * 64)).x <= 26);
 });
 test('paintball: hits only where the other side hid', () => {
   const s = run(A.paintball, A.paintball.init(), [2 * 8 + 4, 4 * 8 + 1]);

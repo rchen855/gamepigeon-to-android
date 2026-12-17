@@ -140,23 +140,20 @@ const nine = {
 };
 
 // ================================================================ Cup Pong
+// A flick: the line of the swipe is the line of the throw, its length is the distance.
 const cupLanding = p => { // the tee is 20 units short of row 0
-  const y = Math.min(63, Math.round(p.dy * 1.9)), x = Math.round(32 - (p.dx / p.dy) * (y + 20));
+  const y = Math.max(0, Math.min(63, Math.round(-p.dy * 1.35))), x = Math.round(32 + (p.dx / -p.dy) * (y + 20));
   return Math.max(0, Math.min(63, x)) * 64 + y;
 };
+const upward = { max: 48, min: 5, meter: false, start: { dx: 0, dy: -1 } };
 const cupPong = {
   draw: v => boards.cp({ ...v, over: !v.mine }),
   arm(el, v, api) {
-    const aim = el.querySelector('#aim'), b = el.querySelector('#ball');
+    const b = el.querySelector('#ball');
     sling(el, {
-      max: 33,
-      show(p) {
-        if (!p || p.dy <= 3) { b.removeAttribute('transform'); aim.removeAttribute('d'); return; }
-        const k = Math.min(1, 10 / p.len);
-        b.setAttribute('transform', `translate(${n2(p.dx * k)} ${n2(p.dy * k)})`);
-        aim.setAttribute('d', `M${PONG.tee.x} ${PONG.tee.y}l${n2(-p.dx / p.len * 12)} ${n2(-p.dy / p.len * 12)}`);
-      },
-      fire: p => p.dy > 3 ? api.commit(cupLanding(p)) : api.repaint(),
+      ...upward,
+      show(p) { if (p) b.setAttribute('transform', `translate(${n2(p.dx)} ${n2(p.dy)})`); else b.removeAttribute('transform'); },
+      fire: p => p.dy < -5 ? api.commit(cupLanding(p)) : api.repaint(),
     });
   },
   async animate(el, v, to) {
@@ -165,7 +162,7 @@ const cupPong = {
     sound(hit >= 0 ? 'sunk' : 'tap');
     await callOut(el, end.x, Math.max(10, end.y - 6), hit >= 0 ? 'Sunk!' : 'Miss');
   },
-  how: s => `${s.ball ? 'Second ball. ' : ''}Pull back anywhere and let go. Pull further to throw further.`,
+  how: s => `${s.ball ? 'Second ball. ' : ''}Flick the ball at a cup. Swipe further to throw further.`,
   tally: (s, p) => `${s.cups[p].filter(Boolean).length} left`,
   rules: 'Two balls a turn at the other player\'s ten cups. Sink both and you throw again. First to clear every cup wins.',
 };
@@ -185,22 +182,59 @@ async function lob(group, from, to, r, time) {
 // ================================================================ Knockout
 const penguin = (p, i, who, now) => `<g data-d="${i}" transform="translate(${n2(p.x)} ${n2(p.y)})"><circle r="3" class="p${who} rim"/>${now ? '<circle r="3.8" class="now"/>' : ''}
   <circle r="1.9" cy=".5" fill="#fff"/><circle cx="-.7" cy="-.4" r=".42"/><circle cx=".7" cy="-.4" r=".42"/><path d="M-.6 .4h1.2l-.6 .9z" fill="#f4a530"/></g>`;
+const ownPucks = (s, p) => range(4).map(i => i + p * 4).filter(i => s.pucks[i]);
 const planArrow = (p, m) => { const { x, y, power } = R.unpackShot(m); return m % 64 ? arrow(p.x + x * 3.4, p.y + y * 3.4, x, y, 3 + power * 9) : ''; };
 const knockout = {
-  draw({ s, seat, mine, watching }) {
-    const half = R.iceHalf(s.round), now = mine ? R.nextPuck(s) : -1, own = range(4).map(i => i + seat * 4).filter(i => s.pucks[i]);
+  batch: true, // all of a player's launches are sent in one go
+  draw({ s, seat, mine, watching, local }) {
+    const half = R.iceHalf(s.round), own = ownPucks(s, seat);
+    if (mine) local.plan ??= own.map(() => 0);
     // Only your own plan is ever drawn.
-    const plans = watching ? '' : s.plan[seat].map((m, k) => planArrow(s.pucks[own[k]], m)).join('');
+    const plan = watching ? [] : mine ? local.plan : s.plan[seat];
     const next = R.iceHalf(s.round + 1);
     return svg('0 0 64 64', 'Ice floe', `<rect width="64" height="64" rx="3" class="sea"/><rect x="${32 - half}" y="${32 - half}" width="${half * 2}" height="${half * 2}" rx="2" class="ice"/>
       ${next < half ? `<rect x="${32 - next}" y="${32 - next}" width="${next * 2}" height="${next * 2}" class="crack"/>` : ''}
-      <g class="discs">${s.pucks.map((p, i) => p ? penguin(p, i, i < 4 ? 0 : 1, i === now) : '').join('')}</g>${plans}${aimLine}`);
+      <g class="discs">${s.pucks.map((p, i) => p ? penguin(p, i, i < 4 ? 0 : 1, mine && own.includes(i) && !plan[own.indexOf(i)]) : '').join('')}</g><g class="plans">${plan.map((m, k) => planArrow(s.pucks[own[k]], m)).join('')}</g>`);
   },
-  arm(el, { s }, api) {
-    const aim = el.querySelector('.aiming'), p0 = s.pucks[R.nextPuck(s)];
-    sling(el, { max: 26, show(p) { aim.innerHTML = p ? planArrow(p0, shotOf(p)) : ''; }, fire: p => api.commit(shotOf(p)) });
+  arm(el, { s, seat, local }, api) {
+    const own = ownPucks(s, seat), root = el.querySelector('svg'), plans = el.querySelector('.plans');
+    const spot = e => new DOMPoint(e.clientX, e.clientY).matrixTransform(root.getScreenCTM().inverse());
+    const redraw = () => { plans.innerHTML = local.plan.map((m, k) => planArrow(s.pucks[own[k]], m)).join(''); };
+    let id = null, k = -1;
+    const steer = p => {
+      const { x, y } = s.pucks[own[k]], dx = p.x - x, dy = p.y - y, len = Math.hypot(dx, dy);
+      local.plan[k] = len < 4 ? 0 : R.packShot(dx, dy, Math.min(1, (len - 3) / 24)); // back onto the penguin: stay put
+      redraw();
+    };
+    root.style.touchAction = 'none';
+    root.onpointerdown = e => {
+      if (id !== null) return;
+      const p = spot(e), near = own.map((i, n) => [Math.hypot(s.pucks[i].x - p.x, s.pucks[i].y - p.y), n]).sort((a, b) => a[0] - b[0])[0];
+      if (!near || near[0] > 8) return;
+      id = e.pointerId; k = near[1];
+      try { root.setPointerCapture(id); } catch { /* pointer already gone */ }
+      sound('click');
+    };
+    root.onpointermove = e => { if (e.pointerId === id) steer(spot(e)); };
+    root.onpointerup = e => { if (e.pointerId !== id) return; id = null; api.repaint(); };
+    root.onpointercancel = root.onpointerup;
+    // Keys: Tab picks a penguin, arrows turn it and change its power.
+    own.forEach((i, n) => {
+      const node = el.querySelector(`[data-d="${i}"]`);
+      node.setAttribute('tabindex', '0');
+      node.setAttribute('role', 'button');
+      node.setAttribute('aria-label', `Penguin ${n + 1}. Arrow keys aim and set power.`);
+      node.onkeydown = e => {
+        const step = { ArrowLeft: [-.1, 0], ArrowRight: [.1, 0], ArrowUp: [0, .08], ArrowDown: [0, -.08] }[e.key];
+        if (!step) return;
+        e.preventDefault();
+        const u = local.plan[n] ? R.unpackShot(local.plan[n]) : { x: 0, y: i < 4 ? -1 : 1, power: .3 }, a = Math.atan2(u.y, u.x) + step[0];
+        local.plan[n] = R.packShot(Math.cos(a), Math.sin(a), Math.max(0, Math.min(1, u.power + step[1])));
+        redraw();
+      };
+    });
   },
-  buttons: () => [['Stay put', 0]],
+  buttons: (s, { local }) => [['Launch', () => local.plan.slice(), true]],
   watch: (from, to) => to.round !== from.round,
   async animate(el, { s }, to) {
     if (to.round === s.round) return;
@@ -213,10 +247,7 @@ const knockout = {
     await replayDiscs(el, record(t => R.knockoutRound(s, plan, t)), b => b.i, { speed: 1 });
     await pause(300);
   },
-  how(s, seat) {
-    const left = s.pucks.filter((p, i) => p && (i < 4) === (seat === 0)).length;
-    return `${s.round && !s.plan[seat].length && !s.plan[other(seat)].length ? 'Round done. Plan the next one: ' : ''}Penguin ${s.plan[seat].length + 1} of ${left}: pull back and let go to launch it.`;
-  },
+  how: (s, seat) => `${s.round && !s.plan[seat].length && !s.plan[other(seat)].length ? 'Round done. Next one: ' : ''}Drag from each penguin to aim it, then launch. Any you leave alone stay put.`,
   tally: (s, p) => `${s.pucks.filter((x, i) => x && (i < 4) === (p === 0)).length} left`,
   rules: 'You both choose launches in secret, then every penguin goes at once. Knock theirs off the ice and stay on yourself. The ice shrinks as the game goes on.',
 };
@@ -271,29 +302,39 @@ const paintball = {
 // ================================================================ Shuffleboard
 const puck = (b, i) => `<g data-d="${i}" transform="translate(${n2(b.x)} ${n2(b.y)})"><circle r="2.2" class="p${b.who} rim"/><circle r="1.2" class="groove"/></g>`;
 const shuffleboard = {
-  draw({ s, mine }) {
+  draw({ s, mine, local }) {
+    if (mine) local.place ??= 32;
     let from = 0;
     const zones = R.LANE.zones.map(([y, pts]) => { const z = `<rect y="${from}" width="30" height="${y - from}" class="zone z${pts}"/><text x="15" y="${(from + y) / 2 + 2}" class="zone-n">${pts}</text>`; from = y; return z; }).join('');
     return svg('-3 -3 36 96', 'Shuffleboard lane', `<rect x="-3" y="-3" width="36" height="96" rx="3" class="wood"/><rect width="30" height="90" class="lane"/>${zones}<path d="M0 76H30" class="mid"/>${aimLine}
-      <g class="discs">${s.pucks.map((b, i) => b ? puck(b, i) : '').join('')}${mine ? puck({ who: s.turn, ...R.LANE.start }, s.pucks.length) : ''}</g>`);
+      <g class="discs">${s.pucks.map((b, i) => b ? puck(b, i) : '').join('')}${mine ? puck({ who: s.turn, ...R.laneStart(local.place) }, s.pucks.length) : ''}</g>`);
   },
-  arm(el, { s }, api) {
-    const aim = el.querySelector('.aiming'), { x, y } = R.LANE.start;
-    sling(el, {
-      max: 34,
-      show(p) { const u = p && R.unpackShot(shotOf(p)); aim.innerHTML = p && u.y < -.2 ? arrow(x, y - 3, u.x, u.y, 6 + p.power * 22) : ''; },
-      fire(p) { const m = shotOf(p); if (api.game.check(s, m)) api.commit(m); else { api.toast('Pull down to slide the puck up the lane.', true); api.repaint(); } },
+  arm(el, { s, local }, api) {
+    const aim = el.querySelector('.aiming'), mine = el.querySelector(`[data-d="${s.pucks.length}"]`), at = R.laneStart(local.place);
+    let power = 0;
+    local.aim ??= { x: 0, y: -1 };
+    const show = () => {
+      const { x, y } = R.unpackShot(R.packShot(local.aim.x, local.aim.y, 1));
+      mine.setAttribute('transform', `translate(${n2(at.x)} ${n2(at.y)})`);
+      aim.innerHTML = `<path d="M${n2(at.x)} ${n2(at.y)}l${n2(x * 70)} ${n2(y * 70)}" class="guide"/>${arrow(at.x + x * 3, at.y + y * 3, x, y, 6 + power * 22)}`;
+    };
+    aimAround(el, at, local.aim, v => { local.aim = v; show(); }, {
+      limit: a => Math.max(-2.7, Math.min(-.44, a > Math.PI / 2 ? -Math.PI : a)),
+      grab: p => p.y > 74, // the starting strip moves the puck
+      drag(p) { local.place = Math.max(0, Math.min(63, Math.round((p.x - 4) * 63 / 22))); Object.assign(at, R.laneStart(local.place)); show(); },
     });
+    powerBar(el, p => { power = p; show(); }, p => api.commit(R.packLane(local.place, R.packShot(local.aim.x, local.aim.y, Math.max(p, 1 / 63)))));
+    show();
   },
   async animate(el, { s }, to, m) {
     const group = el.querySelector('.discs');
-    if (!group.querySelector(`[data-d="${s.pucks.length}"]`)) group.insertAdjacentHTML('beforeend', puck({ who: s.turn, ...R.LANE.start }, s.pucks.length));
+    if (!group.querySelector(`[data-d="${s.pucks.length}"]`)) group.insertAdjacentHTML('beforeend', puck({ who: s.turn, ...R.laneStart(32) }, s.pucks.length));
     sound('throw');
     await replayDiscs(el, record(t => R.shuffleShot(s, m, t)), b => b.i, { speed: 1 });
   },
-  how: s => `Puck ${Math.floor(s.pucks.length / 2) + 1} of 4. Pull down and let go. Too hard and it falls off the end.`,
+  how: s => `Puck ${Math.floor(s.pucks.length / 2) + 1} of 4. Slide the puck sideways, tap to aim, then pull the bar to shoot.`,
   tally: R.laneScore,
-  rules: 'Four pucks each, taking turns. A puck scores the number of the zone it stops in. Knock theirs off, but slide too far and yours is gone.',
+  rules: 'Four pucks each, taking turns. A puck scores the number of the zone it stops in. Knock theirs off, but shoot too hard and yours falls off the end.',
 };
 
 // ================================================================ Mini Golf
@@ -322,35 +363,41 @@ const golf = {
     else if (end === 'water') { sound('bad'); await callOut(el, Math.max(10, Math.min(40, b.x)), b.y, 'Splash! +1'); }
     else if (to.strokes === 0) await callOut(el, 25, 45, 'Picked up at 8');
   },
-  how: s => `Hole ${s.hole + 1} of 3, stroke ${s.strokes + 1}. Pull back and let go.`,
+  how: s => `Hole ${s.hole + 1} of 3, stroke ${s.strokes + 1}. Pull back from the ball and let go. Pull further to hit harder.`,
   tally: (s, p) => `${R.golfScore(s, p)} ${R.golfScore(s, p) === 1 ? 'stroke' : 'strokes'}`,
   rules: 'Three holes each, fewest strokes wins. Sand slows the ball. Water costs a stroke and puts you back. A hole stops at 8 strokes.',
 };
 
 // ================================================================ Tanks
-const tank = (x, y, who) => `<g transform="translate(${n2(x)} ${n2(70 - y)})"><rect x="-3" y="-1" width="6" height="2.5" rx="1.2" class="p${who} rim"/><path d="M-1.8 -1a1.8 1.8 0 0 1 3.6 0z" class="p${who} rim"/><path d="M0 -2l${who ? -3 : 3} -1.6" class="barrel"/></g>`;
+const tank = (x, y, who, aim) => `<g transform="translate(${n2(x)} ${n2(70 - y)})"><rect x="-3" y="-1" width="6" height="2.5" rx="1.2" class="p${who} rim"/><path d="M-1.8 -1a1.8 1.8 0 0 1 3.6 0z" class="p${who} rim"/><path d="M0 -1.6l${n2(aim.x * 4)} ${n2(aim.y * 4)}" class="barrel" data-barrel="${who}"/></g>`;
+// Each tank remembers its last shot, so the next one is a correction, not a guess.
+const lastAim = (s, p) => s.aims[p] === null ? { x: p ? -.7 : .7, y: -.7, power: .55 } : R.unpackShot(s.aims[p]);
 const breeze = (x, y, w) => `<g class="wind"><text x="${x}" y="${y}">${w ? 'Wind' : 'No wind'}</text>${w ? arrow(x - Math.sign(w) * 6, y + 3.5, w, 0, 12 * Math.min(1, .35 + Math.abs(w) / .004)) : ''}</g>`;
+const gunShot = ({ gun }) => R.packShot(gun.x, gun.y, Math.max(1 / 63, gun.power));
 const tanks = {
-  draw({ s }) {
+  draw({ s, mine, local }) {
+    if (mine) local.gun ??= lastAim(s, s.turn);
     const hills = `M0 70${s.ground.map((h, x) => `L${x} ${n2(70 - h)}`).join('')}V70Z`;
-    return svg('0 0 100 70', 'Tank battlefield', `<rect width="100" height="70" rx="3" class="sky"/><path d="${hills}" class="soil"/>${[0, 1].map(p => { const t = R.tankAt(s, p); return s.lives[p] ? tank(t.x, t.y, p) : ''; }).join('')}
-      ${breeze(50, 7, s.wind)}${aimLine}<g class="shell"></g>`);
+    return svg('0 0 100 70', 'Tank battlefield', `<rect width="100" height="70" rx="3" class="sky"/><path d="${hills}" class="soil"/>${[0, 1].map(p => { const t = R.tankAt(s, p); return s.lives[p] ? tank(t.x, t.y, p, lastAim(s, p)) : ''; }).join('')}
+      ${breeze(50, 7, s.wind)}${aimLine}<g class="shell"></g>`) + (mine ? `<label class="range">Power <input type="range" min="1" max="63" value="${Math.max(1, Math.round(local.gun.power * 63))}"><b></b></label>` : '');
   },
-  arm(el, { s }, api) {
-    const aim = el.querySelector('.aiming');
-    sling(el, {
-      max: 40,
-      start: { dx: s.turn ? 1 : -1, dy: 1 },
-      show(p) {
-        if (!p) { aim.innerHTML = ''; return; }
-        // Only the first part of the flight: judging the rest is the game.
-        const dots = [], m = shotOf(p);
-        R.tankShot(s, m % 64 ? m : m + 1, b => { if (dots.length < 18) dots.push(`<circle cx="${n2(b.x)}" cy="${n2(70 - b.y)}" r="${dots.length % 3 ? 0 : .6}"/>`); });
-        aim.innerHTML = dots.join('');
-      },
-      fire(p) { const m = shotOf(p); api.commit(m % 64 ? m : m + 1); },
+  arm(el, { s, local }) {
+    const aim = el.querySelector('.aiming'), barrel = el.querySelector(`[data-barrel="${s.turn}"]`), range = el.querySelector('.range input'), t = R.tankAt(s, s.turn);
+    const show = () => {
+      const m = gunShot(local), u = R.unpackShot(m), dots = [];
+      barrel.setAttribute('d', `M0 -1.6l${n2(u.x * 4)} ${n2(u.y * 4)}`);
+      range.nextSibling.textContent = Math.round(local.gun.power * 100);
+      // Only the first part of the flight: judging the rest is the game.
+      R.tankShot(s, m, b => { if (dots.length < 18) dots.push(`<circle cx="${n2(b.x)}" cy="${n2(70 - b.y)}" r="${dots.length % 3 ? 0 : .6}"/>`); });
+      aim.innerHTML = dots.join('');
+    };
+    aimAround(el, { x: t.x, y: 70 - t.y - 1 }, local.gun, v => { Object.assign(local.gun, v); show(); }, {
+      limit: a => a > 0 ? (a > Math.PI / 2 ? -3.1 : -.04) : Math.max(-3.1, Math.min(-.04, a)), // never into the ground
     });
+    range.oninput = () => { local.gun.power = range.value / 63; show(); };
+    show();
   },
+  buttons: (s, { local }) => [['Fire', () => gunShot(local), true]],
   async animate(el, { s, seat }, to, m) {
     const path = [], shell = el.querySelector('.shell');
     R.tankShot(s, m, b => path.push([b.x, b.y]));
@@ -362,7 +409,7 @@ const tanks = {
     const hurt = damage[0] && damage[1] ? 'Both hit!' : damage[0] || damage[1] ? `${damage[seat] ? 'You were' : 'They were'} hit!` : boom ? 'Missed' : 'Gone!';
     await callOut(el, 50, 24, hurt);
   },
-  how: 'Pull back from your tank and let go. Mind the wind.',
+  how: 'Tap or drag to aim the barrel, set the power, then fire. Mind the wind.',
   tally: (s, p) => '♥︎'.repeat(s.lives[p]) || '0',
   rules: 'Take turns firing. A direct hit costs two lives, a near miss one, and you can hurt yourself. The wind changes after every shot.',
 };
@@ -405,27 +452,48 @@ const DARTBOARD = `<circle r="205" fill="#14211f"/>` + NUMBERS.map((n, k) => {
   const [a, b] = k % 2 ? ['#f1e4c6', '#2f8a5b'] : ['#22302e', '#d8432f'], t = k * 18 * Math.PI / 180;
   return wedge(BULL_RING, T0, k, a) + wedge(T0, T1, k, b) + wedge(T1, D0, k, a) + wedge(D0, D1, k, b) + `<text x="${n2(Math.sin(t) * 188)}" y="${n2(-Math.cos(t) * 188 + 8)}" class="dart-n">${n}</text>`;
 }).join('') + `<circle r="${BULL_RING}" fill="#2f8a5b"/><circle r="${BULL}" fill="#d8432f"/>`;
+const DART = '<path d="M0 -42v60" stroke="#dfe6e4" stroke-width="5" stroke-linecap="round"/><path d="M0 -12v26" stroke="#c9a24a" stroke-width="11" stroke-linecap="round"/><path d="M0 14l15 12v22l-15 -10l-15 10v-22z" fill="#37b6ff" stroke="#fff" stroke-width="2"/>';
 const darts = {
-  draw: ({ s }) => svg('40 40 432 432', 'Dartboard', `<g transform="translate(256 256)">${DARTBOARD}</g>${s.marks.map(m => `<circle cx="${m.x}" cy="${m.y}" r="7" class="dart"/>`).join('')}${aimLine}`),
+  draw: ({ s, mine }) => svg('40 40 432 560', 'Dartboard', `<g transform="translate(256 256)">${DARTBOARD}</g>${s.marks.map(m => `<circle cx="${m.x}" cy="${m.y}" r="7" class="dart"/>`).join('')}${mine ? `<g class="held-dart"><g transform="translate(256 545)">${DART}</g></g>` : ''}`),
   arm(el, v, api) {
-    const aim = el.querySelector('.aiming');
-    steady(el, { w: 512, h: 512, lift: 85, sway: 11, show(p) { aim.innerHTML = sight(p, 20); }, fire: p => api.commit(Math.round(p.x) * 512 + Math.round(p.y)) });
+    const held = el.querySelector('.held-dart');
+    sling(el, {
+      max: 320, min: 25, meter: false, start: { dx: 0, dy: -1 },
+      show(p) { if (p) held.setAttribute('transform', `translate(${n2(p.dx)} ${n2(p.dy)})`); else held.removeAttribute('transform'); },
+      fire(p) {
+        if (p.dy > -25) return api.repaint();
+        // A swipe this long, straight up, finds the bullseye. Everything else is relative to it.
+        const at = v => Math.max(0, Math.min(511, Math.round(v)));
+        api.commit(at(256 + p.dx * 1.2) * 512 + at(256 + (190 + p.dy) * 1.2));
+      },
+    });
   },
   async animate(el, v, to) {
     const { x, y, name } = to.last;
     sound('throw');
-    await pause(calm ? 0 : 200);
+    el.querySelector('.held-dart')?.remove();
+    const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    g.innerHTML = DART;
+    el.querySelector('svg').append(g);
+    await playback(18, i => { const t = (i + 1) / 18; g.setAttribute('transform', `translate(${n2(256 + (x - 256) * t)} ${n2(545 + (y - 545) * t)}) scale(${n2(1 - .65 * t)})`); }, { speed: 1 });
+    g.remove();
     el.querySelector('svg')?.insertAdjacentHTML('beforeend', `<circle cx="${x}" cy="${y}" r="7" class="dart land"/>`);
     sound(to.last.pts >= 25 ? 'sunk' : 'tap');
     await callOut(el, Math.max(110, Math.min(400, x)), Math.max(80, y - 24), name);
   },
-  how: (s, seat) => `Dart ${s.thrown + 1} of 3. You need exactly ${s.left[seat]}. Press and hold, then let go.`,
+  how: (s, seat) => `Dart ${s.thrown + 1} of 3. You need exactly ${s.left[seat]}. Swipe the dart up at the board.`,
   tally: (s, p) => s.left[p],
   rules: 'Start at 101 and be first to land on exactly zero. The thin outer ring doubles a number and the inner ring triples it. Go below zero and that turn\'s score is undone.',
 };
 
 // ================================================================ Basketball
-const REACH = 2.3;
+// The swipe's direction decides nearly everything. Its length only matters if it is far
+// too short or too long, so it feels like a flick and not a measurement.
+const hoopShot = (p, from, hoop) => {
+  const up = from.y - hoop.y, short = Math.max(0, 16 - p.len) * .8 - Math.max(0, p.len - 46) * .4;
+  const at = v => Math.max(0, Math.min(62, Math.round(v)));
+  return at(from.x + p.dx / -p.dy * up) * 64 + at(hoop.y + short);
+};
 const basketball = {
   seconds: R.COURT.seconds, buzzer: R.COURT.buzzer, quiet: true,
   draw({ s, mine, seed }) {
@@ -435,11 +503,11 @@ const basketball = {
       ${aimLine}<g class="shot">${mine ? `<circle cx="${from.x}" cy="${from.y}" r="3.4" class="orange"/>` : ''}</g>`);
   },
   arm(el, { s, seed }, api) {
-    const aim = el.querySelector('.aiming'), { from } = R.courtFor(seed, s.shots);
+    const shot = el.querySelector('.shot'), { from, hoop } = R.courtFor(seed, s.shots);
     sling(el, {
-      max: 34,
-      show(p) { aim.innerHTML = p ? arrow(from.x, from.y - 4, -p.dx, -p.dy, 5 + p.power * 14) : ''; },
-      fire(p) { const at = v => Math.max(0, Math.min(62, Math.round(v))); api.commit(at(from.x - p.dx * REACH) * 64 + at(from.y - p.dy * REACH)); },
+      ...upward, min: 4,
+      show(p) { if (p) shot.setAttribute('transform', `translate(${n2(p.dx * .5)} ${n2(p.dy * .5)})`); else shot.removeAttribute('transform'); },
+      fire: p => p.dy < -4 ? api.commit(hoopShot(p, from, hoop)) : api.repaint(),
     });
   },
   async animate(el, { s, seed }, to, m) {
@@ -451,7 +519,7 @@ const basketball = {
     el.querySelector('svg')?.insertAdjacentHTML('beforeend', `<text x="32" y="50" class="call">${pts === 3 ? 'Swish! +3' : pts ? '+2' : 'Miss'}</text>`);
     await pause(220);
   },
-  how: (s, seat) => seat === 1 ? `They scored ${s.score[0]}. Beat it!` : 'Pull back from the ball and let go. How far you pull is how far it flies.',
+  how: (s, seat) => seat === 1 ? `They scored ${s.score[0]}. Beat it!` : 'Flick the ball at the hoop. Aim is everything.',
   tally: (s, p) => s.score[p],
   rules: `Score as much as you can in ${R.COURT.seconds} seconds. A basket is 2, dead centre is 3. After five shots the hoop starts to move. Then your friend gets the same shots.`,
 };
