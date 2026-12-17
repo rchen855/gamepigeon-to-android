@@ -1,0 +1,102 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { GAMES, replay, play, chessFromFen, CUPS } from '../docs/games.js';
+import { toFragment, fromFragment, merge, messageText, smsHref, checksum } from '../docs/link.js';
+
+const end = (code, moves) => replay(GAMES[code], moves).at(-1);
+const perft = (s, d) => d === 0 ? 1 : GAMES.ch.legal(s).reduce((n, m) => n + perft(GAMES.ch.apply(s, m), d - 1), 0);
+const at = n => 'abcdefgh'.indexOf(n[0]) + (8 - n[1]) * 8;
+const uci = list => list.split(' ').map(m => at(m.slice(0, 2)) * 64 + at(m.slice(2)));
+
+test('chess move generation matches published perft counts', () => {
+  assert.deepEqual([1, 2, 3].map(d => perft(GAMES.ch.init(), d)), [20, 400, 8902]);
+  const kiwipete = chessFromFen('r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq -');
+  assert.deepEqual([1, 2, 3].map(d => perft(kiwipete, d)), [48, 2039, 97862]);
+  const pins = chessFromFen('8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - -');
+  assert.deepEqual([1, 2, 3, 4].map(d => perft(pins, d)), [14, 191, 2812, 43238]);
+});
+test('chess ends in checkmate', () => {
+  assert.equal(end('ch', uci('f2f3 e7e5 g2g4 d8h4')).winner, 1);
+});
+test('four in a row: vertical, and no wrap around the edge', () => {
+  assert.equal(end('c4', [0, 1, 0, 1, 0, 1, 0]).winner, 0);
+  assert.equal(end('c4', [4, 0, 5, 0, 6, 1]).winner, null);
+  assert.throws(() => end('c4', [0, 0, 0, 0, 0, 0, 0]), /illegal/);
+});
+test('gomoku: five diagonal wins', () => {
+  assert.equal(end('gm', [0, 1, 14, 2, 28, 3, 42, 4, 56]).winner, 0);
+});
+test('mancala: free turn and capture', () => {
+  assert.equal(end('mc', [2]).turn, 0);
+  const g = GAMES.mc;
+  const s = g.apply({ ...g.init(), pits: [1, 0, 3, 0, 0, 0, 0, 2, 0, 0, 0, 5, 0, 0] }, 0);
+  assert.equal(s.pits[6], 6);
+});
+test('dots and boxes: closing a box scores and keeps the turn', () => {
+  const s = end('db', [0, 5, 30, 31]);
+  assert.equal(s.boxes[0], 1);
+  assert.equal(s.turn, 1);
+});
+test('checkers: capture is forced, multi-jump keeps the turn', () => {
+  const g = GAMES.ck, man = who => ({ who, king: false });
+  const board = Array(64).fill(null);
+  board[60] = man(0); board[53] = man(1); board[39] = man(1); board[1] = man(1); board[56] = man(0);
+  const s = { ...g.init(), board };
+  assert.deepEqual(g.legal(s), [60 * 64 + 46]);
+  const hop = play(g, s, 60 * 64 + 46);
+  assert.equal(hop.turn, 1, "no second jump, so the turn passes");
+  board[39] = null; board[37] = man(1);
+  const hop2 = play(g, { ...s, board }, 60 * 64 + 46);
+  assert.equal(hop2.turn, 0);
+  assert.deepEqual(g.legal(hop2), [46 * 64 + 28]);
+});
+test('cup pong: hits, misses, balls back, win', () => {
+  const aim = c => (c.x2 >> 1) * 64 + c.y;
+  assert.equal(end('cp', [0, 0]).turn, 1);
+  assert.equal(end('cp', [aim(CUPS[0]), aim(CUPS[1])]).turn, 0);
+  assert.equal(end('cp', [aim(CUPS[0]), aim(CUPS[0])]).turn, 1, 'a sunk cup is gone');
+  assert.equal(end('cp', CUPS.map(aim)).winner, 0);
+});
+
+// Deterministic generator so a failure can be repeated.
+const rng = seed => () => (seed = Math.imul(seed ^ (seed >>> 15), 0x2c1b3c6d) + 0x9e3779b9 >>> 0) / 2 ** 32;
+test('random full games of every kind survive the trip through a link', () => {
+  for (const [code, g] of Object.entries(GAMES)) for (let seed = 1; seed <= 12; seed++) {
+    const r = rng(seed * 7919), moves = [];
+    let s = g.init();
+    while (s.winner === null && moves.length < 600) {
+      const legal = g.legal(s);
+      assert.ok(legal === null || legal.length, `${code}: player to move always has a move`);
+      const m = legal ? legal[Math.floor(r() * legal.length)] : Math.floor(r() * 4096);
+      moves.push(m); s = play(g, s, m);
+    }
+    const back = fromFragment(toFragment({ code, id: 'abcd1234', moves }));
+    assert.deepEqual(back.moves, moves);
+    assert.deepEqual(end(code, back.moves), s);
+  }
+});
+test('cut, altered or cheating links are refused', () => {
+  const link = toFragment({ code: 'c4', id: 'abcd1234', moves: [3, 3, 4] });
+  for (let i = 1; i < link.length; i++) assert.throws(() => fromFragment(link.slice(0, i)));
+  assert.throws(() => fromFragment(link.replace('DDE', 'DDF')), /damaged/);
+  const forged = '1/c4/abcd1234/DDDDDDD';
+  assert.throws(() => fromFragment(`#${forged}/${checksum(forged)}`), /illegal/);
+  assert.throws(() => fromFragment('#1/__/abcd1234/DD/0000'));
+});
+test('merge handles old, new and conflicting links', () => {
+  const g = moves => ({ code: 'c4', moves });
+  assert.equal(merge(null, g([1])), 'new');
+  assert.equal(merge(g([1]), g([1, 2])), 'update');
+  assert.equal(merge(g([1, 2, 3]), g([1, 2])), 'old');
+  assert.equal(merge(g([1, 2]), g([1, 3])), 'conflict');
+});
+test('a typical turn fits in one SMS and the sms link is well formed', () => {
+  const url = 'https://example.github.io/gamepigeon-to-android/' + toFragment({ code: 'c4', id: 'abcd1234', moves: [3, 3, 4, 4, 5] });
+  const text = messageText('Four in a Row', url, false);
+  assert.ok(text.length <= 160, String(text.length));
+  assert.match(text, /^[\x20-\x7e]+$/);
+  const href = smsHref('(555) 010-1234', text, false);
+  assert.ok(href.startsWith('sms:5550101234?body='));
+  assert.equal(decodeURIComponent(href.split('body=')[1]), text);
+  assert.ok(smsHref('', text, true).startsWith('sms:&body='));
+});

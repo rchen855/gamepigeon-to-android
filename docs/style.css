@@ -1,0 +1,87 @@
+:root {
+  --felt: #1f4d46; --deep: #173b36; --board: #2c6a60; --cream: #f6efe0; --ink: #1c2b29; --soft: #bcd0c8;
+  --p0: #f0793a; --p1: #4d8fe0; --gold: #f4c95d;
+  font-family: ui-rounded, "SF Pro Rounded", "Google Sans", Nunito, system-ui, sans-serif;
+  color: var(--cream); background: var(--felt); color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+#app { max-width: 30rem; margin: 0 auto; padding: max(1rem, env(safe-area-inset-top)) 1rem calc(2rem + env(safe-area-inset-bottom)); }
+h1, h2, p { margin: 0; }
+button, input, a { font: inherit; color: inherit; }
+button, a { touch-action: manipulation; }
+button { cursor: pointer; border: 0; background: none; }
+:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+
+.home header { padding: 1.25rem 0 .5rem; }
+.home h1 { font-size: 2.75rem; line-height: 1; letter-spacing: -.03em; }
+.home header p { margin-top: .6rem; color: var(--soft); line-height: 1.45; }
+.home h2 { font-size: 1.05rem; margin: 1.75rem 0 .6rem; }
+.games { list-style: none; margin: 0; padding: 0; }
+.games li { display: flex; border-top: 1px solid #ffffff22; }
+.games .open { flex: 1; min-width: 0; text-align: left; padding: .8rem 0; display: grid; gap: .15rem; }
+.games .open b { overflow-wrap: anywhere; }
+.games .open span { color: var(--soft); font-size: .92rem; }
+.games .ready .open span { color: var(--gold); font-weight: 700; }
+.games .drop { color: var(--soft); font-size: .9rem; padding: 0 .5rem; min-width: 4.5rem; }
+.pick { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+.pick button { background: var(--deep); border-radius: 14px; padding: .6rem; font-weight: 700; display: grid; gap: .5rem; }
+.thumb { display: grid; place-items: center; height: 7.5rem; overflow: hidden; }
+.thumb svg { height: 7.5rem; max-width: 100%; display: block; }
+
+.note { background: var(--cream); color: var(--ink); padding: .75rem 1rem; border-radius: 10px; margin: 1rem 0; line-height: 1.4; }
+nav { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+nav h1 { font-size: 1.15rem; }
+nav .back { color: var(--soft); padding: .7rem 0; text-decoration: underline; text-underline-offset: .2em; }
+.score { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; margin: .25rem 0 .75rem; }
+.who { display: flex; align-items: center; gap: .5rem; padding: .5rem .75rem; border-radius: 10px; color: var(--soft); }
+.who.on { background: var(--deep); color: var(--cream); font-weight: 700; }
+.who i { width: .9rem; height: .9rem; border-radius: 50%; }
+.who b { margin-left: auto; }
+i.p0 { background: var(--p0); } i.p1 { background: var(--p1); }
+.g-ch i.p0 { background: #fff6e4; } .g-ch i.p1 { background: #101c30; box-shadow: 0 0 0 1px #ffffff80; }
+.status { margin: .9rem 0; text-align: center; line-height: 1.45; min-height: 2.9em; }
+.actions { display: grid; gap: .6rem; }
+.actions label { font-size: .95rem; }
+.actions small { color: var(--soft); font-size: .85rem; }
+.actions input { display: block; width: 100%; margin-top: .3rem; font-size: 1rem; padding: .7rem .8rem; border-radius: 10px; border: 1px solid #ffffff40; background: var(--deep); }
+.main { background: var(--gold); color: var(--ink); font-weight: 800; text-align: center; text-decoration: none; padding: .95rem; border-radius: 12px; }
+.plain { padding: .75rem; border-radius: 12px; border: 1px solid #ffffff40; }
+
+/* boards */
+.board svg { display: block; width: 100%; max-height: 64vh; user-select: none; -webkit-user-select: none; }
+.board.g-cp svg { touch-action: none; cursor: grab; }
+.tap { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.tap:focus-visible { outline: none; }
+.tap:focus-visible > :first-child { stroke: var(--gold); stroke-width: .9; }
+svg .p0 { fill: var(--p0); } svg .p1 { fill: var(--p1); }
+svg .hit { fill: transparent; }
+svg .last { stroke: var(--cream); stroke-width: .9; }
+svg .ghost { opacity: .6; stroke: var(--cream); stroke-width: .5; stroke-dasharray: 1.5 1; }
+svg .hint { fill: var(--gold); }
+svg .ring { fill: none; stroke: var(--gold); stroke-width: .8; }
+svg .hole { fill: var(--deep); }
+.g-c4 svg { background: var(--board); border-radius: 10px; }
+svg .line { stroke: #ffffff45; stroke-width: .35; fill: none; }
+svg .cell { fill: var(--board); }
+svg .light { fill: #e9dcc0; } svg .dark { fill: #7fa294; }
+svg .moved { fill: #d9c06a; } svg .sel { fill: var(--gold); }
+svg .crown { fill: var(--cream); } svg .groove { fill: none; stroke: #00000040; stroke-width: .5; }
+svg .piece { font: 9px "Noto Sans Symbols 2", "Noto Sans Symbols", "Segoe UI Symbol", "Apple Symbols", sans-serif; text-anchor: middle; stroke: var(--ink); stroke-width: .8; paint-order: stroke; }
+svg .white { fill: #fff6e4; } svg .black { fill: #101c30; }
+svg .check { fill: #d8432f; }
+svg .edge { stroke: #ffffff20; stroke-width: 1; stroke-linecap: round; }
+svg .edge.e0 { stroke: var(--p0); stroke-width: 1.9; } svg .edge.e1 { stroke: var(--p1); stroke-width: 1.9; }
+svg .edge.new { stroke-width: 2.8; }
+svg .box { opacity: .75; } svg .dot { fill: var(--cream); }
+.g-mc svg { background: #a8703f; border-radius: 16px; }
+svg .pit { fill: #7a4c27; } svg .pit.can { stroke: var(--gold); stroke-width: .7; } svg .pit.from { stroke: var(--cream); stroke-width: .5; }
+svg .store0 { stroke: var(--p0); } svg .store1 { stroke: var(--p1); }
+svg .seed { stroke: #00000030; stroke-width: .2; } svg .s0 { fill: #f6efe0; } svg .s1 { fill: #f4c95d; } svg .s2 { fill: #9fd3c2; }
+.g-mc text { font-size: 4.4px; font-weight: 700; text-anchor: middle; fill: var(--cream); }
+svg .table { fill: var(--board); stroke: var(--cream); stroke-width: .8; } svg .mid { stroke: #ffffff40; stroke-width: .4; }
+svg .cup { stroke: #00000040; stroke-width: .4; } svg .beer { fill: #f1c453; }
+svg .gone { fill: none; stroke: #ffffff30; stroke-width: .3; stroke-dasharray: 1 1; }
+svg .ball { fill: #fff; stroke: #00000030; stroke-width: .3; }
+svg .aim { stroke: #fff; stroke-width: .6; stroke-dasharray: 1.5 1.2; fill: none; }
+svg .call { font-size: 5px; font-weight: 800; fill: #fff; text-anchor: middle; paint-order: stroke; stroke: var(--deep); stroke-width: 1; }

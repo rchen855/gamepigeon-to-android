@@ -1,0 +1,353 @@
+// Pure game rules. No DOM, no randomness, no clocks: replaying the same list
+// of moves must give the same state on every phone.
+//
+// Each game provides:
+//   width          characters used to encode one move in a link
+//   init()         starting state: { turn: 0|1, winner: null|0|1|'draw', ... }
+//   legal(state)   array of legal moves (integers), or null when any
+//                  integer in range is legal (Cup Pong)
+//   apply(state,m) next state; assumes m is legal
+// Use play() rather than apply() for anything that came from a link.
+
+const other = p => 1 - p;
+const range = n => Array.from({ length: n }, (_, i) => i);
+
+function lineLength(board, w, h, at, dx, dy) {
+  const who = board[at];
+  let n = 1;
+  for (const s of [1, -1]) {
+    let x = at % w + dx * s, y = Math.floor(at / w) + dy * s;
+    while (x >= 0 && x < w && y >= 0 && y < h && board[y * w + x] === who) {
+      n++; x += dx * s; y += dy * s;
+    }
+  }
+  return n;
+}
+const longestLine = (b, w, h, at) =>
+  Math.max(...[[1, 0], [0, 1], [1, 1], [1, -1]].map(([dx, dy]) => lineLength(b, w, h, at, dx, dy)));
+
+// ---------------------------------------------------------------- Four in a Row
+const four = {
+  name: 'Four in a Row', width: 1, undo: true,
+  init: () => ({ turn: 0, winner: null, board: Array(42).fill(null), last: null }),
+  legal: s => range(7).filter(c => s.board[c] === null),
+  apply(s, col) {
+    const board = s.board.slice();
+    let at = col + 35;
+    while (board[at] !== null) at -= 7;
+    board[at] = s.turn;
+    const winner = longestLine(board, 7, 6, at) >= 4 ? s.turn : board.includes(null) ? null : 'draw';
+    return { turn: other(s.turn), winner, board, last: at };
+  },
+};
+
+// ---------------------------------------------------------------- Gomoku
+export const GOMOKU_SIZE = 13;
+const gomoku = {
+  name: 'Gomoku', width: 2, undo: true,
+  init: () => ({ turn: 0, winner: null, board: Array(GOMOKU_SIZE ** 2).fill(null), last: null }),
+  legal: s => range(GOMOKU_SIZE ** 2).filter(i => s.board[i] === null),
+  apply(s, at) {
+    const board = s.board.slice();
+    board[at] = s.turn;
+    const winner = longestLine(board, GOMOKU_SIZE, GOMOKU_SIZE, at) >= 5 ? s.turn
+      : board.includes(null) ? null : 'draw';
+    return { turn: other(s.turn), winner, board, last: at };
+  },
+};
+
+// ---------------------------------------------------------------- Reversi
+function flips(board, who, at) {
+  if (board[at] !== null) return [];
+  const out = [];
+  for (const dx of [-1, 0, 1]) for (const dy of [-1, 0, 1]) {
+    if (!dx && !dy) continue;
+    const run = [];
+    let x = at % 8 + dx, y = (at >> 3) + dy;
+    while (x >= 0 && x < 8 && y >= 0 && y < 8 && board[y * 8 + x] === other(who)) {
+      run.push(y * 8 + x); x += dx; y += dy;
+    }
+    if (run.length && x >= 0 && x < 8 && y >= 0 && y < 8 && board[y * 8 + x] === who) out.push(...run);
+  }
+  return out;
+}
+const reversiMoves = (board, who) => range(64).filter(i => flips(board, who, i).length);
+export const countOf = (board, who) => board.filter(c => c === who).length;
+const byScore = (a, b) => a === b ? 'draw' : a > b ? 0 : 1;
+const reversi = {
+  name: 'Reversi', width: 1, undo: true,
+  init() {
+    const board = Array(64).fill(null);
+    board[27] = board[36] = 1; board[28] = board[35] = 0;
+    return { turn: 0, winner: null, board, last: null };
+  },
+  legal: s => reversiMoves(s.board, s.turn),
+  apply(s, at) {
+    const board = s.board.slice();
+    for (const i of [at, ...flips(board, s.turn, at)]) board[i] = s.turn;
+    const next = other(s.turn);
+    if (reversiMoves(board, next).length) return { turn: next, winner: null, board, last: at };
+    // Opponent has no move: the same player goes again, or the game is over.
+    const again = reversiMoves(board, s.turn).length > 0;
+    return {
+      turn: s.turn, board, last: at,
+      winner: again ? null : byScore(countOf(board, 0), countOf(board, 1)),
+    };
+  },
+};
+
+// ---------------------------------------------------------------- Mancala
+// pits 0-5 + store 6 belong to player 0; pits 7-12 + store 13 to player 1.
+const mancala = {
+  name: 'Mancala', width: 1, undo: true,
+  init: () => ({ turn: 0, winner: null, pits: range(14).map(i => i % 7 === 6 ? 0 : 4), last: null }),
+  legal: s => range(6).filter(i => s.pits[i + s.turn * 7]),
+  apply(s, choice) {
+    const pits = s.pits.slice();
+    const mine = s.turn * 7, store = mine + 6, skip = other(s.turn) * 7 + 6;
+    let at = mine + choice, hand = pits[at];
+    const last = at;
+    pits[at] = 0;
+    while (hand) {
+      at = (at + 1) % 14;
+      if (at === skip) continue;
+      pits[at]++; hand--;
+    }
+    if (at >= mine && at < store && pits[at] === 1 && pits[12 - at]) {
+      pits[store] += pits[12 - at] + 1;
+      pits[at] = pits[12 - at] = 0;
+    }
+    const left = p => pits.slice(p * 7, p * 7 + 6).reduce((a, b) => a + b, 0);
+    let winner = null;
+    if (!left(0) || !left(1)) {
+      for (const p of [0, 1]) { pits[p * 7 + 6] += left(p); pits.fill(0, p * 7, p * 7 + 6); }
+      winner = byScore(pits[6], pits[13]);
+    }
+    return { turn: at === store ? s.turn : other(s.turn), winner, pits, last };
+  },
+};
+
+// ---------------------------------------------------------------- Dots & Boxes
+// 5x5 boxes. Edges 0-29 are horizontal (6 rows of 5), 30-59 vertical (5 rows of 6).
+export const boxEdges = b => {
+  const x = b % 5, y = Math.floor(b / 5);
+  return [y * 5 + x, (y + 1) * 5 + x, 30 + y * 6 + x, 30 + y * 6 + x + 1];
+};
+const dots = {
+  name: 'Dots & Boxes', width: 1, undo: true,
+  init: () => ({ turn: 0, winner: null, edges: Array(60).fill(null), boxes: Array(25).fill(null), last: null }),
+  legal: s => range(60).filter(i => s.edges[i] === null),
+  apply(s, e) {
+    const edges = s.edges.slice(), boxes = s.boxes.slice();
+    edges[e] = s.turn;
+    let scored = false;
+    for (const b of range(25)) {
+      if (boxes[b] === null && boxEdges(b).every(i => edges[i] !== null)) { boxes[b] = s.turn; scored = true; }
+    }
+    return {
+      turn: scored ? s.turn : other(s.turn), edges, boxes, last: e,
+      winner: boxes.includes(null) ? null : byScore(countOf(boxes, 0), countOf(boxes, 1)),
+    };
+  },
+};
+
+// ---------------------------------------------------------------- Checkers
+// American rules: captures are forced, a multi-jump is played one hop at a time,
+// and a man that reaches the far row is crowned and its turn ends.
+// A move is from * 64 + to on the 8x8 board.
+function checkersSteps(s, from) {
+  const piece = s.board[from], steps = [], jumps = [];
+  const x = from % 8, y = from >> 3;
+  for (const dy of piece.king ? [-1, 1] : [piece.who === 0 ? -1 : 1]) for (const dx of [-1, 1]) {
+    const at = (n) => (x + dx * n >= 0 && x + dx * n < 8 && y + dy * n >= 0 && y + dy * n < 8)
+      ? (y + dy * n) * 8 + x + dx * n : -1;
+    const one = at(1), two = at(2);
+    if (one >= 0 && !s.board[one]) steps.push(from * 64 + one);
+    else if (two >= 0 && s.board[one].who !== piece.who && !s.board[two]) jumps.push(from * 64 + two);
+  }
+  return { steps, jumps };
+}
+const checkers = {
+  name: 'Checkers', width: 2, undo: true,
+  init: () => ({
+    turn: 0, winner: null, chain: null, quiet: 0, last: null,
+    board: range(64).map(i => {
+      const y = i >> 3;
+      if ((i % 8 + y) % 2 === 0 || y === 3 || y === 4) return null;
+      return { who: y < 3 ? 1 : 0, king: false };
+    }),
+  }),
+  legal(s) {
+    const from = s.chain !== null ? [s.chain] : range(64).filter(i => s.board[i]?.who === s.turn);
+    const all = from.map(i => checkersSteps(s, i));
+    const jumps = all.flatMap(m => m.jumps);
+    return jumps.length || s.chain !== null ? jumps : all.flatMap(m => m.steps);
+  },
+  apply(s, m) {
+    const from = m >> 6, to = m & 63, board = s.board.slice();
+    const piece = board[from], jump = Math.abs((from >> 3) - (to >> 3)) === 2;
+    const crowned = !piece.king && (to >> 3) === (piece.who === 0 ? 0 : 7);
+    board[to] = { who: piece.who, king: piece.king || crowned };
+    board[from] = null;
+    if (jump) board[(from + to) / 2] = null;
+    const quiet = jump || !piece.king ? 0 : s.quiet + 1;
+    const next = { turn: s.turn, winner: null, board, chain: to, quiet, last: m };
+    if (jump && !crowned && checkersSteps(next, to).jumps.length) return next;
+    next.chain = null;
+    next.turn = other(s.turn);
+    if (!checkers.legal(next).length) next.winner = s.turn;
+    else if (quiet >= 80) next.winner = 'draw'; // 40 moves each without progress
+    return next;
+  },
+};
+
+// ---------------------------------------------------------------- Chess
+// Board index 0 = a8, 63 = h1. Upper case = player 0 (white). A move is
+// from * 64 + to. Pawns always promote to a queen, castling is the king move.
+const isWhite = p => p >= 'A' && p <= 'Z';
+const ownerOf = p => p === null ? null : isWhite(p) ? 0 : 1;
+const DIAG = [[1, 1], [1, -1], [-1, 1], [-1, -1]], ORTH = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const KNIGHT = [[1, 2], [2, 1], [-1, 2], [-2, 1], [1, -2], [2, -1], [-1, -2], [-2, -1]];
+const SLIDE = { b: DIAG, r: ORTH, q: [...DIAG, ...ORTH] };
+const sq = (x, y) => x >= 0 && x < 8 && y >= 0 && y < 8 ? y * 8 + x : -1;
+
+function attacked(board, at, by) {
+  const x = at % 8, y = at >> 3;
+  const is = (i, kinds) => i >= 0 && ownerOf(board[i]) === by && kinds.includes(board[i].toLowerCase());
+  if (KNIGHT.some(([dx, dy]) => is(sq(x + dx, y + dy), 'n'))) return true;
+  if (SLIDE.q.some(([dx, dy]) => is(sq(x + dx, y + dy), 'k'))) return true;
+  const py = y + (by === 0 ? 1 : -1);
+  if (is(sq(x - 1, py), 'p') || is(sq(x + 1, py), 'p')) return true;
+  for (const [dirs, kinds] of [[DIAG, 'bq'], [ORTH, 'rq']]) for (const [dx, dy] of dirs) {
+    let n = 1, i;
+    while ((i = sq(x + dx * n, y + dy * n)) >= 0 && board[i] === null) n++;
+    if (is(i, kinds)) return true;
+  }
+  return false;
+}
+export const inCheck = (s, who) => attacked(s.board, s.board.indexOf(who === 0 ? 'K' : 'k'), other(who));
+
+function chessMove(s, m) {
+  const from = m >> 6, to = m & 63, board = s.board.slice();
+  const p = board[from], kind = p.toLowerCase();
+  board[to] = p; board[from] = null;
+  let ep = null;
+  if (kind === 'p') {
+    if (to === s.ep) board[to + (s.turn === 0 ? 8 : -8)] = null;
+    if (Math.abs(from - to) === 16) ep = (from + to) / 2;
+    if (to < 8 || to > 55) board[to] = s.turn === 0 ? 'Q' : 'q';
+  }
+  if (kind === 'k' && Math.abs(from - to) === 2) {
+    const [a, b] = to > from ? [to + 1, to - 1] : [to - 2, to + 1];
+    board[b] = board[a]; board[a] = null;
+  }
+  const lost = { 60: 'KQ', 63: 'K', 56: 'Q', 4: 'kq', 7: 'k', 0: 'q' };
+  const castle = [...s.castle].filter(c => !lost[from]?.includes(c) && !lost[to]?.includes(c)).join('');
+  return { board, ep, castle };
+}
+
+function chessLegal(s) {
+  const out = [], me = s.turn;
+  const add = (from, to) => {
+    const m = from * 64 + to;
+    if (!inCheck(chessMove(s, m), me)) out.push(m);
+  };
+  for (const from of range(64)) {
+    const p = s.board[from];
+    if (p === null || ownerOf(p) !== me) continue;
+    const x = from % 8, y = from >> 3, kind = p.toLowerCase();
+    if (kind === 'p') {
+      const d = me === 0 ? -1 : 1, one = sq(x, y + d);
+      if (s.board[one] === null) {
+        add(from, one);
+        if (y === (me === 0 ? 6 : 1) && s.board[sq(x, y + 2 * d)] === null) add(from, sq(x, y + 2 * d));
+      }
+      for (const dx of [-1, 1]) {
+        const to = sq(x + dx, y + d);
+        if (to >= 0 && (to === s.ep || ownerOf(s.board[to]) === other(me))) add(from, to);
+      }
+    } else if (kind === 'n' || kind === 'k') {
+      for (const [dx, dy] of kind === 'n' ? KNIGHT : SLIDE.q) {
+        const to = sq(x + dx, y + dy);
+        if (to >= 0 && ownerOf(s.board[to]) !== me) add(from, to);
+      }
+      if (kind === 'k' && !attacked(s.board, from, other(me))) {
+        const [k, q] = me === 0 ? 'KQ' : 'kq';
+        const open = (...is) => is.every(i => s.board[i] === null);
+        if (s.castle.includes(k) && open(from + 1, from + 2) && !attacked(s.board, from + 1, other(me))) add(from, from + 2);
+        if (s.castle.includes(q) && open(from - 1, from - 2, from - 3) && !attacked(s.board, from - 1, other(me))) add(from, from - 2);
+      }
+    } else {
+      for (const [dx, dy] of SLIDE[kind]) {
+        for (let n = 1, to; (to = sq(x + dx * n, y + dy * n)) >= 0; n++) {
+          if (ownerOf(s.board[to]) === me) break;
+          add(from, to);
+          if (s.board[to] !== null) break;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+export function chessFromFen(fen) {
+  const [rows, turn, castle, ep] = fen.split(' ');
+  const board = [...rows.replaceAll('/', '')].flatMap(c => /\d/.test(c) ? Array(+c).fill(null) : [c]);
+  return {
+    board, turn: turn === 'w' ? 0 : 1, castle: castle === '-' ? '' : castle, winner: null, quiet: 0, last: null,
+    ep: ep === '-' ? null : 'abcdefgh'.indexOf(ep[0]) + (8 - ep[1]) * 8,
+  };
+}
+const chess = {
+  name: 'Chess', width: 2, undo: true,
+  init: () => chessFromFen('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -'),
+  legal: chessLegal,
+  apply(s, m) {
+    const progress = s.board[m & 63] !== null || s.board[m >> 6].toLowerCase() === 'p';
+    const next = { ...chessMove(s, m), turn: other(s.turn), winner: null, quiet: progress ? 0 : s.quiet + 1, last: m };
+    if (!chessLegal(next).length) next.winner = inCheck(next, next.turn) ? s.turn : 'draw';
+    else if (next.quiet >= 100 || next.board.filter(Boolean).length === 2) next.winner = 'draw';
+    return next;
+  },
+};
+
+// ---------------------------------------------------------------- Cup Pong
+// The thrower's phone turns the swipe into a landing point on a 64x64 grid and
+// the link carries that point, so both phones agree on what was hit using
+// integers only. Two balls a turn; sink both and you shoot again.
+export const CUPS = range(4).flatMap(r => range(r + 1).map(i => ({ x2: 64 + (2 * i - r) * 9, y: 34 + 8 * r })));
+const CUP_REACH = 80; // squared, in half-grid units; below half the cup spacing
+const pong = {
+  name: 'Cup Pong', width: 2, undo: false,
+  // cups[p] is the rack player p is shooting at
+  init: () => ({ turn: 0, winner: null, cups: [Array(10).fill(true), Array(10).fill(true)], ball: 0, hits: 0, last: null }),
+  legal: () => null,
+  apply(s, m) {
+    const x = m >> 6, y = m & 63;
+    const hit = CUPS.findIndex((c, i) => s.cups[s.turn][i] && (2 * x - c.x2) ** 2 + (2 * (y - c.y)) ** 2 <= CUP_REACH);
+    const cups = s.cups.map(c => c.slice());
+    if (hit >= 0) cups[s.turn][hit] = false;
+    const hits = s.hits + (hit >= 0 ? 1 : 0);
+    const winner = cups[s.turn].includes(true) ? null : s.turn;
+    const last = { x, y, hit, by: s.turn };
+    if (s.ball === 0) return { turn: s.turn, winner, cups, ball: 1, hits, last };
+    return { turn: hits === 2 ? s.turn : other(s.turn), winner, cups, ball: 0, hits: 0, last };
+  },
+};
+
+// Keys appear in links, so never rename or reuse one.
+export const GAMES = { cp: pong, c4: four, ch: chess, ck: checkers, rv: reversi, db: dots, mc: mancala, gm: gomoku };
+
+export function play(game, state, move) {
+  if (state.winner !== null) throw new Error('game is over');
+  const legal = game.legal(state);
+  const ok = Number.isInteger(move) && move >= 0 && move < 64 ** game.width && (legal === null || legal.includes(move));
+  if (!ok) throw new Error('illegal move');
+  return game.apply(state, move);
+}
+// Every state from the start to the end of the move list.
+export function replay(game, moves) {
+  const states = [game.init()];
+  for (const m of moves) states.push(play(game, states.at(-1), m));
+  return states;
+}
