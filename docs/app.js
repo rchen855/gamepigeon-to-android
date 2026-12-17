@@ -1,4 +1,5 @@
-import { GAMES, replay, play, countOf, seedOf, canUndo } from './games.js';
+import { GAMES, replay, play, countOf, seedOf, canUndo, landing, material } from './games.js';
+import { modeOf } from './modes.js';
 import { toFragment, fromFragment, merge, newId, cleanNumber, messageText, smsHref } from './link.js';
 import { TEXT_GAMES, readReply, writeTurn, takeReplies } from './text.js';
 import { draw as boards } from './boards.js';
@@ -6,7 +7,7 @@ import { random } from './rules-action.js';
 import { randomFleet } from './rules-more.js';
 import { ACTION } from './play-action.js';
 import { MORE, PICTURES, loadWords, ready } from './play-more.js';
-import { pause, sound, celebrate, muted, setMuted } from './fx.js';
+import { pause, sound, celebrate, muted, setMuted, shout, calm } from './fx.js';
 
 const app = document.getElementById('app');
 // Inside the Android app `phone` talks to Google Messages and games are played by
@@ -19,14 +20,27 @@ const ROOT = new URL('.', import.meta.url);
 const isApple = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent);
 
 // ---- what each game looks like and says. See play-action.js for the fields.
-const board = (code, how, rules, tally) => ({ draw: v => boards[code]({ ...v, over: !v.mine }), how, rules, tally });
+const board = (code, how, rules, tally, more) => ({ draw: v => boards[code]({ ...v, over: !v.mine }), how, rules, tally, ...more });
+// Mancala: drop the seeds one at a time, as a hand would.
+async function sow(el, v, to) {
+  const { s } = v, pits = s.pits.slice(), hops = to.laps.reduce((n, l) => n + l.length, 0), wait = Math.min(150, 5000 / hops);
+  const show = last => { el.innerHTML = boards.mc({ ...v, s: { ...s, pits, last } }); };
+  for (const [from, ...drops] of calm ? [] : to.laps) {
+    pits[from] = 0;
+    show(from);
+    await pause(wait);
+    for (const at of drops) { if (!el.isConnected) return; pits[at]++; show(at); sound('click'); await pause(wait); }
+  }
+  if (to.took) { sound('sunk'); await shout(el, `Captured ${to.took}!`); } else if (to.turn === s.turn && to.winner === null) { sound('sunk'); await shout(el, 'Free turn!'); }
+}
+const lead = (s, p) => { const n = material(s, p) - material(s, 1 - p); return n > 0 ? `+${n}` : ''; };
 const UI = {
   c4: board('c4', 'Tap a column to drop a disc.', 'Take turns dropping discs. First to line up four wins: across, down or diagonally.'),
-  ch: board('ch', s => s.last === null ? 'Tap a piece, then a square.' : 'Your move. Tap a piece, then a square.', 'Checkmate the king. To castle, move the king two squares. A pawn that reaches the far side becomes a queen.'),
-  ck: board('ck', s => s.chain !== null ? 'Keep jumping!' : 'Tap a piece, then a square.', 'Move diagonally and jump over their pieces to take them. If you can jump, you must. Reach the far side to crown a king, which also moves backwards.', (s, p) => s.board.filter(x => x?.who === p).length),
+  ch: board('ch', s => s.last === null ? 'Tap or drag a piece to move it.' : 'Your move. Tap or drag a piece.', 'Checkmate the king. To castle, move the king two squares. A pawn that reaches the far side becomes any piece you choose. Stalemate, or the same position three times, is a draw.', lead),
+  ck: board('ck', s => s.chain !== null ? 'Keep jumping!' : 'Tap or drag a piece to move it.', 'Move diagonally and jump over their pieces to take them. If you can jump, you must, unless you picked Relaxed. Reach the far side to crown a king, which also moves backwards.', (s, p) => s.board.filter(x => x?.who === p).length),
   rv: board('rv', 'Tap a gold dot to place a disc.', 'Trap their discs between two of yours, in any direction, to flip them. If you cannot move, your turn is skipped. Most discs at the end wins.', (s, p) => countOf(s.board, p)),
   db: board('db', 'Tap between two dots to draw a line.', 'Close the fourth side of a box to claim it and go again. Most boxes wins.', (s, p) => countOf(s.boxes, p)),
-  mc: board('mc', 'Tap one of your pits, along the bottom.', 'Seeds are dropped one by one around the board. End in your store, on the right, to go again. End in an empty pit of yours to capture the seeds opposite. Most seeds wins.', (s, p) => s.pits[p * 7 + 6]),
+  mc: board('mc', 'Tap one of your pits, along the bottom.', 'Seeds are dropped one by one around the board. End in your store, on the right, to go again. End in an empty pit of yours to capture the seeds opposite. Most seeds wins. In Avalanche nothing is captured: if your last seed lands on others, you pick them all up and keep going.', (s, p) => s.pits[p * 7 + 6], { animate: sow }),
   gm: board('gm', 'Tap a spot, then tap it again to place.', 'First to line up five wins: across, down or diagonally.'),
   ...ACTION, ...MORE,
 };
@@ -50,6 +64,7 @@ function save(id, g) {
 const stored = () => { try { return Object.keys(localStorage).filter(k => k.startsWith(KEY)); } catch { return []; } };
 const allGames = () => stored().map(k => ({ id: k.slice(KEY.length), ...load(k.slice(KEY.length)) }))
   .filter(g => Object.hasOwn(GAMES, g.code) && Array.isArray(g.moves)).sort((a, b) => b.when - a.when);
+const modeIn = (id, game) => game.modes ? modeOf(seedOf(id), game.modes.length) : 0;
 const statesOf = (g, id) => replay(GAMES[g.code], g.moves, seedOf(id));
 // Tell the Android app whose texts it may keep. Everyone else's are ignored.
 const watchFriends = () => phone?.watch(JSON.stringify([...new Set(allGames().filter(g => g.text && g.name).map(g => g.name.trim().toLowerCase()))]));
@@ -105,7 +120,7 @@ function statusOf(g, s) {
 
 // ---- home
 const fleetDemo = () => { const f = randomFleet(random(4)), g = randomFleet(random(9)); return [...f, ...g, 11, 23, 35, 47, 52, 64, 71, 88, 90, 6, 18]; };
-const DEMO = { c4: [3, 3, 2, 4, 4, 2], db: [0, 31, 30, 5, 12, 40], mc: [2, 1], gm: [84, 85, 71, 97, 98], ar: [2080, 1700, 2400], dt: [256 * 512 + 156, 220 * 512 + 270, 300 * 512 + 200] };
+const DEMO = { c4: [3, 3, 2, 4, 4, 2], db: [0, 13, 12, 3, 5, 18, 8], mc: [2, 1], gm: [84, 85, 71, 97, 98], ar: [2080, 1700, 2400], dt: [256 * 512 + 156, 220 * 512 + 270, 300 * 512 + 200] };
 const CROP = { p8: '12 10 26 20', p9: '12 10 26 20', sb: '-3 -3 36 36', gf: '-2 -2 54 52', bs: '-1 -1 102 102', cp: '0 0 74 70', bb: '0 4 64 60', fl: '0 0 80 70', ar: '-6 -6 76 76' };
 const thumbs = {};
 // A picture of each game, also used by tools/cards.html for the chat cards.
@@ -186,8 +201,11 @@ const listenCard = `<div class="note"><b>Let Volley pick up replies</b><br>Turn 
   <button class="plain listen">Open settings</button>
   <small>If Android says the setting is restricted: open Volley's App info, tap the three dots, then "Allow restricted settings".</small></div>`;
 
-function start(code, to = '', name = '', push = false) {
-  const id = newId(), g = { code, moves: [], seat: 0, sent: 0, to, name };
+// The variation picked last time is offered first.
+const MODE = 'volley-mode-';
+const lastMode = code => { try { return Number(localStorage.getItem(MODE + code)) || 0; } catch { return 0; } };
+function start(code, to = '', name = '', push = false, mode = lastMode(code)) {
+  const { modes = [''] } = GAMES[code], id = newId(mode % modes.length, modes.length), g = { code, moves: [], seat: 0, sent: 0, to, name };
   if (textMode) g.text = true;
   save(id, g);
   show(id, { g, push });
@@ -208,7 +226,7 @@ async function show(id, { seenUpTo = null, note = '', g = load(id), push = false
 
   app.className = 'play';
   app.innerHTML = `
-    <nav><button type="button" class="back">All games</button><h1>${game.name}</h1><button type="button" class="ask-help" aria-label="How to play">?</button></nav>
+    <nav><button type="button" class="back">All games</button><h1>${game.name}${game.modes ? `<small>${game.modes[modeIn(id, game)]}</small>` : ''}</h1><button type="button" class="ask-help" aria-label="How to play">?</button></nav>
     <p class="note" role="alert" hidden></p>
     <div class="score g-${g.code}"></div>
     <div class="timer" hidden><i></i><b></b></div>
@@ -231,7 +249,7 @@ async function show(id, { seenUpTo = null, note = '', g = load(id), push = false
   function paint(s = state(), fresh = false) {
     const waiting = timed(s) && !g.clock, mine = !busy && !waiting && s.winner === null && s.turn === g.seat, v = view(s, mine);
     box.classList.toggle('fresh', fresh);
-    box.onclick = box.onkeydown = box.onpointerdown = keys = null;
+    box.onclick = box.onkeydown = box.onpointerdown = box.onpointermove = box.onpointerup = box.onpointercancel = keys = null;
     if (waiting && !busy) readyScreen();
     else {
       box.innerHTML = ui.draw(v);
@@ -291,6 +309,9 @@ async function show(id, { seenUpTo = null, note = '', g = load(id), push = false
       : mine || waiting ? how
       : unsent ? (mineLast ? 'Nice. Now send it.' : 'They go again. Send them the new board.')
       : g.text ? `Waiting for ${g.name || 'them'} to text a move.` : 'Sent. Their reply will come as a text. Tap the link in it.';
+    if (over && s.why) status.append(el('small', '', s.why));
+    if (game.modes && !g.moves.length && !g.clock && g.seat === 0) modePicker(actions);
+    if (mine && local.promote !== undefined) promotionPicker(actions, status);
     if (mine && ui.buttons) {
       const row = el('div', 'choices');
       for (const [text, what, main] of ui.buttons(s, v)) {
@@ -321,10 +342,34 @@ async function show(id, { seenUpTo = null, note = '', g = load(id), push = false
       }));
     }
     if (over) {
-      actions.append(button('Rematch', actions.querySelector('.main') ? 'plain' : 'main', () => start(g.code, g.to, g.name)));
+      actions.append(button('Rematch', actions.querySelector('.main') ? 'plain' : 'main', () => start(g.code, g.to, g.name, false, modeIn(id, game))));
       actions.append(button('Play something else', 'plain', () => home('', g.to, g.name)));
     }
     if (ui.seconds) runClock();
+  }
+
+  // Which variation to play. Each one is a new game, because the id carries the choice.
+  function modePicker(box) {
+    const row = el('div', `modes ${game.modes.length > 3 ? 'two' : ''}`);
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', 'Variation');
+    game.modes.forEach((name, i) => {
+      const b = button(name, '', () => {
+        if (busy || i === modeIn(id, game)) return;
+        try { localStorage.setItem(MODE + g.code, i); } catch { /* not remembered */ }
+        localStorage.removeItem(KEY + id);
+        start(g.code, g.to, g.name, false, i);
+      });
+      b.setAttribute('aria-pressed', i === modeIn(id, game));
+      row.append(b);
+    });
+    box.append(row);
+  }
+  function promotionPicker(box, status) {
+    const row = el('div', 'promote'), base = local.promote, back = state().turn === 0 ? 8 : -8;
+    status.textContent = 'What should the pawn become?';
+    ['Queen', 'Rook', 'Bishop', 'Knight'].forEach((name, i) => row.append(button(name, i ? 'plain' : 'main', () => commit(base + back * i))));
+    box.append(row);
   }
 
   async function commit(input) {
@@ -350,26 +395,88 @@ async function show(id, { seenUpTo = null, note = '', g = load(id), push = false
     if (s.winner === g.seat) { sound('win'); celebrate(); } else if (s.winner === 1 - g.seat) sound('lose');
   }
 
-  function choose(node) {
-    if (!node || busy) return;
-    const at = +node.dataset.at;
+  function choose(at) {
+    if (busy) return;
     if (g.code === 'ch' || g.code === 'ck') {
-      const m = sel * 64 + at;
-      if (sel !== null && game.legal(state()).includes(m)) return commit(m);
+      const m = sel * 64 + at, s = state(), asking = local.promote !== undefined;
+      delete local.promote;
+      if (sel !== null && game.legal(s).includes(m)) {
+        const { to, becomes } = g.code === 'ch' ? landing(s.board, m) : { to: at };
+        if (to === at && becomes) { local.promote = m; return refresh(); }
+        if (to === at) return commit(m);
+      }
       sel = sel === at ? null : at;
-      return void paint();
+      return void (asking ? refresh() : paint());
     }
     // Gomoku targets are small on a phone, so the first tap only previews.
     if (g.code === 'gm' && sel !== at) { sel = at; return void paint(); }
     commit(at);
   }
+  // Chess and checkers pieces can also be dragged. A press that does not move is left
+  // to the click that follows it.
+  let drag = null, dragged = false;
+  function dragPieces() {
+    const svg = box.querySelector('svg');
+    svg.style.touchAction = 'none';
+    box.onpointerdown = e => {
+      dragged = false;
+      const at = e.target.closest('[data-at]')?.dataset.at;
+      if (!drag && at !== undefined && game.legal(state()).some(m => m >> 6 === +at)) drag = { id: e.pointerId, at: +at, x: e.clientX, y: e.clientY, on: false };
+    };
+    box.onpointermove = e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      if (!drag.on) {
+        if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 8) return;
+        drag.on = dragged = true;
+        try { box.setPointerCapture(drag.id); } catch { /* pointer already gone */ }
+        // The board is not redrawn until the finger lifts: iPhones lose track of a
+        // touch when the thing it started on is replaced. A copy of the piece moves.
+        const svg = box.querySelector('svg'), art = svg.querySelector(`[data-man="${drag.at}"]`);
+        svg.querySelectorAll('.hint,.ring').forEach(n => n.remove());
+        svg.querySelector('.sel')?.classList.remove('sel');
+        const targets = new Set(game.legal(state()).filter(m => m >> 6 === drag.at).map(m => m & 63));
+        for (const r of svg.querySelectorAll('[data-sq]')) if (targets.has(+r.dataset.sq)) {
+          const full = state().board[+r.dataset.sq];
+          svg.insertAdjacentHTML('beforeend', `<circle cx="${+r.getAttribute('x') + 5}" cy="${+r.getAttribute('y') + 5}" r="${full ? 4.5 : 1.4}" class="${full ? 'ring' : 'hint'}"/>`);
+        }
+        drag.ghost = art.cloneNode(true);
+        drag.ghost.classList.add('lifted');
+        art.style.opacity = .25;
+        svg.append(drag.ghost);
+      }
+      const k = box.querySelector('svg').getScreenCTM().a;
+      drag.ghost.setAttribute('transform', `translate(${(e.clientX - drag.x) / k} ${(e.clientY - drag.y) / k})`);
+    };
+    box.onpointerup = e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const { on, at } = drag;
+      drag = null;
+      if (!on) return;
+      sel = at;
+      const under = [...box.querySelectorAll('[data-sq]')].find(n => {
+        const r = n.getBoundingClientRect();
+        return e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom;
+      }), to = under && +under.dataset.sq;
+      box.classList.add('dropped'); // it is already there, so no slide
+      const before = g.moves.length;
+      if (under && to !== at) choose(to);
+      if (g.moves.length === before && local.promote === undefined) { sel = at; refresh(); } // not a legal square: back home, still picked
+    };
+    box.onpointercancel = e => { if (drag && e.pointerId === drag.id) { drag = null; paint(); } };
+  }
   function simpleTaps() {
-    box.onclick = e => choose(e.target.closest('[data-at]'));
+    box.classList.remove('dropped');
+    if (g.code === 'ch' || g.code === 'ck') dragPieces();
+    box.onclick = e => {
+      if (dragged) { dragged = false; return; } // the end of a drag, not a tap
+      const t = e.target.closest('[data-at]');
+      if (t) choose(+t.dataset.at);
+    };
     box.onkeydown = e => {
       const t = e.target.closest('[data-at]');
       if (!t || (e.key !== 'Enter' && e.key !== ' ')) return;
       e.preventDefault();
-      choose(t);
+      choose(+t.dataset.at);
       box.querySelector(`[data-at="${t.dataset.at}"]`)?.focus();
     };
   }

@@ -1,12 +1,23 @@
 // Plays whole matches through the real screens, as two phones taking turns.
 // Run `npm run playtest`, open http://localhost:8125/robot and read the report.
-const speed = 25, real = { now: performance.now.bind(performance), date: Date.now, later: window.setTimeout.bind(window) };
+// Timers run in a worker, because browsers slow a page's own when its window is covered.
+const clockwork = new Worker('/clockwork.js');
+const due = new Map();
+let timers = 1e6; // far from the browser's own numbers
+clockwork.onmessage = e => { const run = due.get(e.data); due.delete(e.data); run?.(); };
+const later = (f, ms, ...a) => { due.set(++timers, () => f(...a)); clockwork.postMessage([timers, ms]); return timers; };
+const speed = 25, real = { now: performance.now.bind(performance), date: Date.now, later };
+const forget = window.clearTimeout.bind(window);
+window.clearTimeout = window.clearInterval = id => { if (!due.delete(id)) forget(id); };
 const t0 = real.now(), d0 = real.date();
 performance.now = () => t0 + (real.now() - t0) * speed;
 Date.now = () => Math.round(d0 + (real.date() - d0) * speed);
 window.setTimeout = (f, ms = 0, ...a) => real.later(f, ms / speed, ...a);
-const every = window.setInterval.bind(window);
-window.setInterval = (f, ms, ...a) => every(f, ms / speed, ...a);
+window.setInterval = (f, ms, ...a) => {
+  const id = ++timers, again = () => { due.set(id, () => { again(); f(...a); }); clockwork.postMessage([id, ms / speed]); };
+  again();
+  return id;
+};
 
 const problems = [];
 window.addEventListener('error', e => problems.push(`error: ${e.message} ${e.filename}:${e.lineno}`));
@@ -14,8 +25,9 @@ window.addEventListener('unhandledrejection', e => problems.push(`rejected: ${e.
 const log = console.error;
 console.error = (...a) => { problems.push(`console: ${a.map(x => x?.stack ?? x).join(' ')}`); log(...a); };
 
-const { GAMES, CUPS, replay, seedOf } = await import('/games.js');
+const { GAMES, CUPS, replay, seedOf, landing } = await import('/games.js');
 const { fromFragment } = await import('/link.js');
+const { touching } = await import('/rules-more.js');
 const words = (await (await fetch('/words.txt')).text()).split('\n');
 localStorage.clear();
 history.replaceState(null, '', '/');
@@ -41,6 +53,18 @@ const drag = (dx, dy) => {
   fire(s, 'pointerdown', x, y); fire(s, 'pointermove', x + dx / 2, y + dy / 2); fire(s, 'pointermove', x + dx, y + dy); fire(s, 'pointerup', x + dx, y + dy);
 };
 const pull = down => () => { const a = (down ? .15 + rnd() * .7 : rnd() * 2) * Math.PI, l = 30 + rnd() * 160; drag(Math.cos(a) * l, Math.sin(a) * l); };
+const middle = n => { const r = n.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+const pieces = () => { // chess and checkers, by tapping and by dragging
+  const pick = $$('.promote button');
+  if (pick.length) return click(any(pick));
+  if (rnd() < .5) return taps();
+  const m = any(GAMES[saved().code].legal(stateNow())), from = $(`.board [data-at="${m >> 6}"]`), a = middle(from), to = $(`.board [data-sq="${saved().code === 'ch' ? landing(stateNow().board, m).to : m & 63}"]`);
+  // half the time to the right square, else somewhere random
+  const good = rnd() < .5, b = middle(good ? to : any($$('.board rect'))), n = saved().moves.length;
+  fire(from, 'pointerdown', ...a); fire(from, 'pointermove', a[0] + 9, a[1] + 9); fire(from, 'pointermove', ...b); fire(from, 'pointerup', ...b);
+  if (good && saved().moves.length === n && !$('.promote')) problems.push(`${saved().code}: dragging to a legal square did nothing`);
+  if (!$('.board').inert && $('.board .lifted')) problems.push(`${saved().code}: a dragged piece was left behind`);
+};
 const taps = () => { const c = $$('.board [data-at]'); const to = c.filter(n => n.querySelector('.hint,.ring')); click(any(to.length && rnd() < .9 ? to : c)); };
 const pool = () => {
   if (!stateNow().place) { // line up a random ball with a random pocket
@@ -86,7 +110,25 @@ const PLAY = {
     fire(bar, 'pointerdown', r.left + 9, r.top + 9); fire(bar, 'pointermove', r.left + 9, r.top + 9 + r.height * (.3 + rnd() * .35)); fire(bar, 'pointerup', r.left + 9, r.top + 9);
   },
   pb() { if (!$('[data-hide]')) return; click(any($$('[data-hide]'))); click(any($$('[data-shoot]'))); click($('.choices .main')); },
-  bs() { if ($('.choices .main')) { click($$('.choices button')[1]); click($('.choices .main')); } else taps(); },
+  ch: pieces, ck: pieces,
+  bs() {
+    const svg = $('.board svg');
+    if (!$('.choices .main')) { // shoot, sliding there from another square, and now and then off the board
+      const a = middle(any($$('[data-at]'))), b = rnd() < .1 ? [-50, -50] : middle(any($$('[data-at]'))), n = saved().moves.length;
+      fire(svg, 'pointerdown', ...a); fire(svg, 'pointermove', ...b); fire(svg, 'pointerup', ...b);
+      if (b[0] < 0 && saved().moves.length !== n) problems.push('bs: sliding off the board should cancel');
+      return;
+    }
+    if (rnd() < .5) click($$('.choices button')[1]);
+    for (let i = 0; i < 12; i++) { // push ships about and turn them
+      const g = any($$('[data-ship]')), a = middle(g);
+      fire(g, 'pointerdown', ...a);
+      if (rnd() < .5) fire(g, 'pointermove', a[0] + (rnd() - .5) * 200, a[1] + (rnd() - .5) * 200);
+      fire(g, 'pointerup', ...a);
+    }
+    click($('.choices .main'));
+    if ($('.choices .main')) problems.push('bs: the arranged fleet was refused');
+  },
   c8() {
     if ($('.suits')) return click(any($$('.suits button')));
     const can = $$('.hand .can');
@@ -94,19 +136,21 @@ const PLAY = {
     click($('[data-draw]:not(:disabled)') ?? $('.choices button'));
   },
   wh() {
-    const { letters, words: had } = stateNow(), tile = $$('.tile'), near = (a, b) => Math.max(Math.abs(a % 4 - b % 4), Math.abs((a >> 2) - (b >> 2))) === 1;
-    const find = (w, path) => path.length === w.length ? path : [...Array(16).keys()].filter(i => letters[i] === w[path.length] && !path.includes(i) && (!path.length || near(path.at(-1), i))).reduce((hit, i) => hit ?? find(w, [...path, i]), null);
+    const { letters, w: wide, words: had } = stateNow(), near = (a, b) => touching(a, b, wide);
+    const find = (w, path) => path.length === w.length ? path : [...letters.keys()].filter(i => letters[i] === w[path.length] && !path.includes(i) && (!path.length || near(path.at(-1), i))).reduce((hit, i) => hit ?? find(w, [...path, i]), null);
     let path = null;
     for (let n = 0; n < 4000 && !path; n++) { const w = any(words); if (w.length < 6 && !had.flat().includes(w)) path = find(w, []); }
-    path ??= [0, 1, 2];
-    const box = $('.tiles'), at = i => { const r = tile[i].getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+    path ??= [5, 6, 7];
+    const box = $('.tiles'), at = i => middle($(`.tile[data-i="${i}"]`));
     fire(box, 'pointerdown', ...at(path[0])); for (const i of path.slice(1)) fire(box, 'pointermove', ...at(i)); fire(box, 'pointerup', ...at(path.at(-1)));
   },
   an() {
-    const { letters } = stateNow(), fits = w => { const l = [...letters]; return w.length <= 6 && [...w].every(c => { const i = l.indexOf(c); if (i < 0) return false; l.splice(i, 1); return true; }); };
+    const { letters } = stateNow(), fits = w => { const l = [...letters]; return w.length <= l.length && [...w].every(c => { const i = l.indexOf(c); if (i < 0) return false; l.splice(i, 1); return true; }); };
     let w = 'zzz';
     for (let n = 0; n < 3000; n++) { const c = any(words); if (fits(c)) { w = c; break; } }
     for (const c of w) document.body.dispatchEvent(new KeyboardEvent('keydown', { key: c, bubbles: true }));
+    const back = $('[data-back]');
+    if (back && rnd() < .05) return fire(back, 'pointerdown', 0, 0);
     if (rnd() < .5) document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     else fire($('[data-k=enter]'), 'pointerdown', 0, 0);
   },
@@ -117,13 +161,16 @@ const PLAY = {
   tq() { if ($('.ask')) form(any(['A Duck', 'Is it “alive”?', '<b>bold</b> & loud?', "isn't it big", 'Ünïcode café'])); else click($$('.choices button')[rnd() < .04 ? 3 : Math.floor(rnd() * 3)]); },
 };
 
-async function match(code, most) {
+async function match(code, most, mode) {
   const phones = [{}, {}], report = { code, turns: 0, moves: 0, longest: 0 };
   let who = 0;
   localStorage.clear();
   $('.back')?.click();
   await until(() => $(`[data-new=${code}]`), 'menu');
   click($(`[data-new=${code}]`));
+  await until(() => $('.board'), 'game');
+  const modes = $$('.modes button');
+  if (modes.length) { const b = modes[mode ?? Math.floor(rnd() * modes.length)]; report.mode = b.textContent; click(b); await wait(5); }
   for (; report.turns < most; report.turns++) {
     let acts = 0;
     while (!$('a.main')) {
@@ -177,13 +224,15 @@ async function match(code, most) {
   }
   return report;
 }
+// A code can name a variation, like 'wh:2'.
 window.robot = async (codes = Object.keys(GAMES), most = 40) => {
   const out = [];
-  for (const code of codes) {
+  for (const what of codes) {
+    const [code, mode] = what.split(':');
     problems.length = 0;
     let r;
     const t = real.now();
-    try { r = await match(code, most); } catch (e) { r = { code, failed: e.message }; }
+    try { r = await match(code, most, mode && +mode); } catch (e) { r = { code, failed: e.message }; }
     if (problems.length) r.problems = [...new Set(problems)].slice(0, 5);
     r.seconds = Math.round((real.now() - t) / 100) / 10;
     out.push(r);

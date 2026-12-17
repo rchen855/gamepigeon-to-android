@@ -1,6 +1,6 @@
 // Draws a game state as an SVG string. Anything tappable carries data-at.
 // Only numbers and fixed strings go into the markup, never text from a link.
-import { GOMOKU_SIZE, CUPS, inCheck } from './games.js';
+import { GOMOKU_SIZE, CUPS, inCheck, landing } from './games.js';
 
 const other = p => 1 - p;
 const range = n => Array.from({ length: n }, (_, i) => i);
@@ -13,7 +13,7 @@ const cellName = i => 'abcdefgh'[i % 8] + (8 - (i >> 3));
 const four = ({ s, legal }) => svg(70, 62, 'Four in a Row board', range(7).map(c => {
   const column = `<rect x="${c * 10}" y="0" width="10" height="62" class="hit"/>` + range(6).map(r => {
     const i = r * 7 + c, v = s.board[i], x = c * 10 + 5, y = r * 10 + 6;
-    return `<circle cx="${x}" cy="${y}" r="4" class="hole"/>` + (v === null ? '' : disc(x, y, 4, v, i === s.last ? 'last' : ''));
+    return `<circle cx="${x}" cy="${y}" r="4" class="hole"/>` + (v === null ? '' : disc(x, y, 4, v, `${i === s.last ? 'last' : ''} ${s.line?.includes(i) ? 'won' : ''}`));
   }).join('');
   return tap(c, `Column ${c + 1}`, column, legal.includes(c));
 }).join(''));
@@ -23,7 +23,7 @@ function gomoku({ s, legal, sel }) {
   const lines = range(n).map(i => `<path class="line" d="M${p(i)} 5V${end}M5 ${p(i)}H${end}"/>`).join('');
   return svg(n * 10, n * 10, 'Gomoku board', lines + range(n * n).map(i => {
     const x = p(i % n), y = p(Math.floor(i / n)), v = s.board[i];
-    if (v !== null) return disc(x, y, 4.3, v, i === s.last ? 'last' : '');
+    if (v !== null) return disc(x, y, 4.3, v, `${i === s.last ? 'last' : ''} ${s.line?.includes(i) ? 'won' : ''}`);
     const ghost = i === sel ? disc(x, y, 4.3, s.turn, 'ghost') : '';
     return tap(i, `Row ${Math.floor(i / n) + 1}, column ${i % n + 1}`,
       `<rect x="${x - 5}" y="${y - 5}" width="10" height="10" class="hit"/>${ghost}`, legal.includes(i));
@@ -33,7 +33,7 @@ function gomoku({ s, legal, sel }) {
 const reversi = ({ s, legal }) => svg(80, 80, 'Reversi board', range(64).map(i => {
   const x = i % 8 * 10, y = (i >> 3) * 10, v = s.board[i], can = legal.includes(i);
   const cell = `<rect x="${x + .3}" y="${y + .3}" width="9.4" height="9.4" rx="1" class="cell"/>`
-    + (v !== null ? disc(x + 5, y + 5, 3.9, v, i === s.last ? 'last' : '')
+    + (v !== null ? disc(x + 5, y + 5, 3.9, v, i === s.last ? 'last' : s.flipped?.includes(i) ? 'flip' : '')
       : can ? `<circle cx="${x + 5}" cy="${y + 5}" r="1.2" class="hint"/>` : '');
   return tap(i, `Place at ${cellName(i)}`, cell, can);
 }).join(''));
@@ -58,18 +58,18 @@ function mancala({ s, legal, seat }) {
 }
 
 function dots({ s, legal }) {
-  const p = i => 6 + i * 14;
+  const { n } = s, step = 70 / n, p = i => 6 + i * step, half = step / 2;
   const boxes = s.boxes.map((v, b) => v === null ? ''
-    : `<rect x="${p(b % 5) + 1.5}" y="${p(Math.floor(b / 5)) + 1.5}" width="11" height="11" rx="1.5" class="p${v} box"/>`).join('');
+    : `<rect x="${p(b % n) + 1.5}" y="${p(Math.floor(b / n)) + 1.5}" width="${step - 3}" height="${step - 3}" rx="1.5" class="p${v} box"/>`).join('');
   const edges = s.edges.map((v, e) => {
-    const flat = e < 30, i = flat ? e : e - 30, across = flat ? 5 : 6;
+    const flat = e < n * (n + 1), i = flat ? e : e - n * (n + 1), across = flat ? n : n + 1;
     const row = Math.floor(i / across), x = p(i % across), y = p(row);
-    const line = `<path d="M${x} ${y}${flat ? 'h' : 'v'}14" class="edge ${v === null ? '' : `e${v}`} ${e === s.last ? 'new' : ''}"/>`;
-    const [cx, cy] = flat ? [x + 7, y] : [x, y + 7];
-    const hit = `<path d="M${cx - 7} ${cy}l7 -7l7 7l-7 7z" class="hit"/>`;
+    const line = `<path d="M${x} ${y}${flat ? 'h' : 'v'}${step}" class="edge ${v === null ? '' : `e${v}`} ${e === s.last ? 'new' : ''}" style="--long:${step}"/>`;
+    const [cx, cy] = flat ? [x + half, y] : [x, y + half];
+    const hit = `<path d="M${cx - half} ${cy}l${half} ${-half}l${half} ${half}l${-half} ${half}z" class="hit"/>`;
     return tap(e, `${flat ? 'Horizontal' : 'Vertical'} line, row ${row + 1}, number ${i % across + 1}`, hit + line, legal.includes(e));
   }).join('');
-  const points = range(36).map(i => `<circle cx="${p(i % 6)}" cy="${p(Math.floor(i / 6))}" r="1.7" class="dot"/>`).join('');
+  const points = range((n + 1) ** 2).map(i => `<circle cx="${p(i % (n + 1))}" cy="${p(Math.floor(i / (n + 1)))}" r="1.7" class="dot"/>`).join('');
   return svg(82, 82, 'Dots and Boxes board', boxes + edges + points);
 }
 
@@ -87,8 +87,8 @@ function squares({ s, legal, seat, sel }, name, pieceName, piece) {
   return svg(80, 80, `${name} board`, range(64).map(i => {
     const [x, y] = at(i), p = s.board[i];
     const shade = (i % 8 + (i >> 3)) % 2 ? 'dark' : 'light';
-    const shape = `<rect x="${x}" y="${y}" width="10" height="10" class="${shade} ${moved.includes(i) ? 'moved' : ''} ${i === sel ? 'sel' : ''}"/>`
-      + (p ? slide(i, piece(p, x + 5, y + 5, i)) : '')
+    const shape = `<rect data-sq="${i}" x="${x}" y="${y}" width="10" height="10" class="${shade} ${moved.includes(i) ? 'moved' : ''} ${i === sel ? 'sel' : ''}"/>`
+      + (p ? `<g data-man="${i}">${slide(i, piece(p, x + 5, y + 5, i))}</g>` : '')
       + (to.has(i) ? `<circle cx="${x + 5}" cy="${y + 5}" r="${p ? 4.5 : 1.4}" class="${p ? 'ring' : 'hint'}"/>` : '');
     return tap(i, cellName(i) + (p ? `, ${pieceName(p)}` : ''), shape, from.has(i) || to.has(i));
   }).join(''));
@@ -105,7 +105,9 @@ const GLYPH = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
 const CHESS_NAMES = { k: 'king', q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' };
 function chess(v) {
   const { s } = v, checked = inCheck(s, s.turn) ? s.board.indexOf(s.turn ? 'k' : 'K') : -1;
-  return squares(v, 'Chess',
+  // A promotion has four versions of the same step. The board only needs the first.
+  const legal = v.legal.filter(m => landing(s.board, m).to === (m & 63));
+  return squares({ ...v, legal }, 'Chess',
     p => `${p < 'a' ? 'white' : 'black'} ${CHESS_NAMES[p.toLowerCase()]}`,
     (p, x, y, i) => (i === checked ? `<circle cx="${x}" cy="${y}" r="4.6" class="check"/>` : '')
       + `<text x="${x}" y="${y + 3}" class="piece ${p < 'a' ? 'white' : 'black'}">${GLYPH[p.toLowerCase()]}︎</text>`);

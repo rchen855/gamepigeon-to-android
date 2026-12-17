@@ -69,6 +69,10 @@ The games:
 - **Words and cards:** Word Hunt, Anagrams, Word Bites, 20 Questions, Crazy 8
 - **Boards:** Chess, Checkers, Reversi, Four in a Row, Mancala, Dots & Boxes, Sea Battle, Filler, Gomoku
 
+Some have variations to pick before the first move: four Word Hunt maps, six or seven
+letters in Anagrams, three sizes of Sea Battle and Dots & Boxes, Avalanche and mixed
+starts in Mancala, and Checkers without forced jumps.
+
 These are new versions written for Volley. The rules follow the familiar games, but
 details such as physics, scoring and timing will differ from GamePigeon's.
 
@@ -95,6 +99,8 @@ npm run playtest    # a robot plays through the real screens
 | File | Job |
 |---|---|
 | `docs/games.js` | List of games, and the rules of the first eight |
+| `docs/modes.js` | Variations, carried by the first letter of a game's id |
+| `docs/solver.js` | Finds the words nobody spotted |
 | `docs/rules-action.js`, `rules-more.js` | Rules of the rest |
 | `docs/play-action.js`, `play-more.js` | Their screens and controls |
 | `docs/fx.js` | Sound, animation and aiming |
@@ -110,7 +116,8 @@ for "Done". Run it again after changing a board or `docs/index.html`. If you hos
 somewhere else, give it the address: `python tools/cards.py https://your.site/`.
 
 For the robot, open http://localhost:8125/robot, run `robot()` in the browser console, and
-read `robotReport` when it is finished. `robot(['p8'], 100)` plays one game for longer.
+read `robotReport` when it is finished. `robot(['p8'], 100)` plays one game for longer, and
+`robot(['wh:2'])` plays a game's third variation.
 
 To add a game: write its rules and list it in `GAMES` (`games.js`), draw it in one of the
 `play-` files, put it on a shelf in `app.js`, and add it to `NAMES` in `tools/cards.py`
@@ -120,7 +127,8 @@ Two rules for rules:
 
 - Both phones replay every move and must agree exactly. Use only `+ - * /` and
   `Math.sqrt` in physics, and take randomness from the seed. `npm test` checks this.
-- Once people are playing, don't change a game's rules or its two-letter code. Links
+- Once people are playing, don't change a game's rules, the order of
+  its variations or its two-letter code. Links
   are replayed through the current rules.
 
 ## Limits

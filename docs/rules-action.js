@@ -258,7 +258,7 @@ export const knockout = {
 export const paintball = {
   name: 'Paintball', width: 1, undo: before => before.plan.every(p => p === null),
   init: () => ({ turn: 0, winner: null, lives: [3, 3], plan: [null, null], round: 0, last: null }),
-  legal: () => range(5).flatMap(hide => range(5).map(shoot => hide * 8 + shoot)),
+  legal: () => range(3).flatMap(hide => range(3).map(shoot => hide * 8 + shoot)),
   apply(s, m) {
     const plan = s.plan.slice();
     plan[s.turn] = m;

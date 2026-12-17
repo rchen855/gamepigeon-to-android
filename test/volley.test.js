@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GAMES, replay, play, chessFromFen, CUPS, seedOf } from '../docs/games.js';
-import { toFragment, fromFragment, merge, messageText, smsHref, checksum } from '../docs/link.js';
+import { GAMES, replay, play, chessFromFen, CUPS, seedOf, material } from '../docs/games.js';
+import { SEEDS } from '../docs/modes.js';
+import { randomFleet } from '../docs/rules-more.js';
+import { newId, toFragment, fromFragment, merge, messageText, smsHref, checksum } from '../docs/link.js';
 
 const end = (code, moves, seed) => replay(GAMES[code], moves, seed).at(-1);
 const perft = (s, d) => d === 0 ? 1 : GAMES.ch.legal(s).reduce((n, m) => n + perft(GAMES.ch.apply(s, m), d - 1), 0);
@@ -18,6 +20,29 @@ test('chess move generation matches published perft counts', () => {
 test('chess ends in checkmate', () => {
   assert.equal(end('ch', uci('f2f3 e7e5 g2g4 d8h4')).winner, 1);
 });
+test('chess promotes to any piece, matching published counts', () => {
+  const s = chessFromFen('r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq -');
+  assert.deepEqual([1, 2, 3].map(d => perft(s, d)), [6, 264, 9467]);
+  const g = GAMES.ch, w = chessFromFen('7k/P7/8/8/8/8/p7/7K w - -'), b = { ...w, turn: 1 };
+  assert.deepEqual([0, 8, 16, 24].map(n => play(g, w, 8 * 64 + n).board[0]), ['Q', 'R', 'B', 'N']);
+  assert.deepEqual([56, 48, 40, 32].map(to => play(g, b, 48 * 64 + to).board[56]), ['q', 'r', 'b', 'n']);
+  assert.equal(play(g, w, 8 * 64 + 16).last, 8 * 64);
+  assert.equal(material(w, 0), 1);
+});
+test('chess draws: repetition, too few pieces, stalemate', () => {
+  const there = uci('g1f3 g8f6 f3g1 f6g8');
+  assert.equal(end('ch', there).winner, null);
+  assert.deepEqual([end('ch', [...there, ...there]).winner, end('ch', [...there, ...there]).why], ['draw', 'Same position three times']);
+  assert.equal(play(GAMES.ch, chessFromFen('7k/8/8/8/8/8/6pK/8 w - -'), 55 * 64 + 54).winner, 'draw');
+  assert.match(play(GAMES.ch, chessFromFen('k7/8/1K6/8/8/8/8/2Q5 w - -'), uci('c1c7')[0]).why, /Stalemate/);
+});
+test('variations come from the id alone', () => {
+  for (const g of Object.values(GAMES)) for (let m = 0; m < (g.modes?.length ?? 1); m++) for (let i = 0; i < 40; i++) {
+    const id = newId(m, g.modes?.length ?? 1);
+    assert.match(id, /^[a-z0-9]{8}$/);
+    if (g.modes) assert.equal(Math.floor(seedOf(id) / SEEDS) % g.modes.length, m);
+  }
+});
 test('four in a row: vertical, and no wrap around the edge', () => {
   assert.equal(end('c4', [0, 1, 0, 1, 0, 1, 0]).winner, 0);
   assert.equal(end('c4', [4, 0, 5, 0, 6, 1]).winner, null);
@@ -32,8 +57,21 @@ test('mancala: free turn and capture', () => {
   const s = g.apply({ ...g.init(), pits: [1, 0, 3, 0, 0, 0, 0, 2, 0, 0, 0, 5, 0, 0] }, 0);
   assert.equal(s.pits[6], 6);
 });
+test('mancala avalanche: keeps going until an empty pit or the store', () => {
+  const g = GAMES.mc, s = g.init(SEEDS);
+  assert.equal(s.avalanche, true);
+  const one = g.apply({ ...s, pits: [1, 1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 5, 0, 0] }, 0);
+  assert.deepEqual([one.pits.slice(0, 7), one.laps, one.turn], [[0, 0, 1, 1, 0, 0, 0], [[0, 1], [1, 2, 3]], 1]);
+  for (let seed = 0; seed < 200; seed++) { const { pits } = g.init(2 * SEEDS + seed); assert.equal(pits.reduce((a, b) => a + b), 48); assert.deepEqual(pits.slice(0, 7), pits.slice(7)); }
+});
+test('checkers relaxed: a jump can be turned down', () => {
+  const g = GAMES.ck, board = Array(64).fill(null);
+  board[60] = { who: 0, king: false }; board[53] = { who: 1, king: false }; board[1] = { who: 1, king: false };
+  assert.equal(g.legal({ ...g.init(), board }).length, 1);
+  assert.equal(g.legal({ ...g.init(SEEDS), board }).length, 2);
+});
 test('dots and boxes: closing a box scores and keeps the turn', () => {
-  const s = end('db', [0, 5, 30, 31]);
+  const s = end('db', [0, 3, 12, 13]);
   assert.equal(s.boxes[0], 1);
   assert.equal(s.turn, 1);
 });
@@ -63,8 +101,9 @@ const rng = seed => () => (seed = Math.imul(seed ^ (seed >>> 15), 0x2c1b3c6d) + 
 test('random full games of every kind survive the trip through a link', () => {
   for (const [code, g] of Object.entries(GAMES)) for (let seed = 1; seed <= 12; seed++) {
     const r = rng(seed * 7919), moves = [];
-    const id = `abcd${1000 + seed}`;
+    const id = `${seed.toString(36)}bcd${1000 + seed}`; // a different variation each time
     let s = g.init(seedOf(id));
+    if (code === 'bs') for (const m of [...randomFleet(r, s), ...randomFleet(r, s)]) { moves.push(m); s = play(g, s, m); }
     while (s.winner === null && moves.length < 600) {
       const legal = g.legal(s);
       assert.ok(legal === null || legal.length, `${code}: player to move always has a move`);

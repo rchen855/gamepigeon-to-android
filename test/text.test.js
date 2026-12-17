@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GAMES, replay, play } from '../docs/games.js';
+import { GAMES, replay, play, seedOf } from '../docs/games.js';
 import { TEXT_GAMES, readReply, writeTurn, takeReplies } from '../docs/text.js';
 
 test('replies are read, chat is left alone, illegal moves are flagged', () => {
@@ -61,6 +61,17 @@ test('incoming texts reach the right game and nothing else', () => {
   assert.equal(changed.length, 2);
   const old = game({ sentAt: 500 });
   assert.equal(takeReplies([old], [{ from: 'Sam', text: '1', at: 400 }], replay).length, 0, 'older than the board');
+});
+
+test('replies follow the variation the game was started with', () => {
+  const g = { id: '1bcdefgh', code: 'ck', text: true, name: 'Sam', seat: 0, sent: 3, sentAt: 100 }; // 1: Relaxed
+  // orange 5,0 to 4,1, blue 2,3 to 3,2, then orange elsewhere: blue could jump, but need not
+  g.moves = [40 * 64 + 33, 21 * 64 + 28, 42 * 64 + 35];
+  const s = replay(GAMES.ck, g.moves, seedOf(g.id)).at(-1), legal = GAMES.ck.legal(s), step = legal.find(m => Math.abs((m >> 9) - ((m & 63) >> 3)) === 1);
+  assert.ok(legal.some(m => Math.abs((m >> 9) - ((m & 63) >> 3)) === 2) && step);
+  const at = i => `${(63 - i >> 3) + 1}${(63 - i) % 8 + 1}`;
+  takeReplies([g], [{ from: 'Sam', text: `${at(step >> 6)} ${at(step & 63)}`, at: 200 }], replay);
+  assert.equal(g.moves[3], step);
 });
 
 test('a free turn asks the friend to go again', () => {

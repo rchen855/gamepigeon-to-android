@@ -2,7 +2,7 @@
 // board drawn in emoji and answer with a number. All the rules run on this phone.
 //
 // The app user is always player 0 (orange); the friend texting back is player 1.
-import { GAMES } from './games.js';
+import { GAMES, seedOf } from './games.js';
 
 const DISC = { null: '⚪', 0: '🟠', 1: '🔵' };
 const key = n => `${n}️⃣`;
@@ -33,7 +33,7 @@ const TEXT = {
     })),
     ask(s) {
       const legal = GAMES.ck.legal(s), m = legal[0];
-      const jump = Math.abs((m >> 9) - ((m & 63) >> 3)) === 2;
+      const jump = legal.every(m => Math.abs((m >> 9) - ((m & 63) >> 3)) === 2);
       return `Reply from and to, row then column, like ${spot(turned(m >> 6))} ${spot(turned(m & 63))}.${jump ? ' You must jump.' : ''}`;
     },
     read(t) {
@@ -76,14 +76,14 @@ export function writeTurn(code, states) {
 // board they were sent most recently. Returns changed games.
 export function takeReplies(games, inbox, replay) {
   const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
-  const changed = new Set();
+  const changed = new Set(), now = g => replay(GAMES[g.code], g.moves, g.id ? seedOf(g.id) : 0).at(-1);
   for (const msg of [...inbox].sort((a, b) => a.at - b.at)) {
     const g = games
       .filter(g => g.text && g.name && same(g.name, msg.from) && g.sentAt && msg.at > g.sentAt && g.sent === g.moves.length)
       .sort((a, b) => b.sentAt - a.sentAt)
-      .find(g => { const s = replay(GAMES[g.code], g.moves).at(-1); return s.winner === null && s.turn !== g.seat; });
+      .find(g => { const s = now(g); return s.winner === null && s.turn !== g.seat; });
     if (!g) continue;
-    const move = readReply(g.code, replay(GAMES[g.code], g.moves).at(-1), msg.text);
+    const move = readReply(g.code, now(g), msg.text);
     if (move === null) continue;
     if (move === 'illegal') g.oops = msg.text.trim().slice(0, 20);
     else { g.moves.push(move); delete g.oops; }

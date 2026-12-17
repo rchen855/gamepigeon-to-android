@@ -39,11 +39,14 @@ for code, name in NAMES.items():
 
 
 class Handler(SimpleHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'  # one connection for everything, as Windows can run short of them
+
     def do_GET(self):
         if self.path == '/cards':
             body = (HERE / 'cards.html').read_bytes()
             self.send_response(200)
             self.send_header('Content-Type', 'text/html')
+            self.send_header('Content-Length', str(len(body)))
             self.end_headers()
             self.wfile.write(body)
         else:
@@ -56,6 +59,7 @@ class Handler(SimpleHTTPRequestHandler):
         if ok:
             (DOCS / f'card-{code}.png').write_bytes(data)
         self.send_response(204 if ok else 404)
+        self.send_header('Content-Length', '0')
         self.end_headers()
 
 

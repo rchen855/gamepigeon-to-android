@@ -253,8 +253,8 @@ const knockout = {
 };
 
 // ================================================================ Paintball
-const SPOTS = [10, 30, 50, 70, 90];
-const bunker = (x, y, cls, extra = '') => `<g transform="translate(${x} ${y})" class="${cls}" ${extra}><rect x="-9" y="-12" width="18" height="24" class="hit"/><rect x="-7" y="-3" width="14" height="10" rx="2" class="cover"/></g>`;
+const SPOTS = [18, 50, 82];
+const bunker = (x, y, cls, extra = '') => `<g transform="translate(${x} ${y})" class="${cls}" ${extra}><rect x="-15" y="-13" width="30" height="26" class="hit"/><rect x="-10" y="-3" width="20" height="10" rx="2" class="cover"/></g>`;
 const face = (x, y, who) => `<circle cx="${x}" cy="${y}" r="4.2" class="p${who} rim"/><circle cx="${x - 1.4}" cy="${y - .6}" r=".7"/><circle cx="${x + 1.4}" cy="${y - .6}" r=".7"/>`;
 const paintball = {
   draw({ s, seat, mine, local, watching }) {

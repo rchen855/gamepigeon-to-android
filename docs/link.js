@@ -2,6 +2,7 @@
 // It sits after '#', which browsers never send to the server, so the host of
 // this page cannot see anyone's games.
 import { GAMES, replay, seedOf } from './games.js';
+import { letterFor } from './modes.js';
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 // Longer than any real game. Shots take the most work to replay, so fewer of those.
@@ -60,9 +61,9 @@ export function fromFragment(hash) {
   return { code: m[2], id: m[3], moves, from: (m[5] ?? '').replace('p', '+') };
 }
 
-export function newId() {
-  const bytes = crypto.getRandomValues(new Uint8Array(8));
-  return Array.from(bytes, b => (b % 36).toString(36)).join('');
+export function newId(mode = 0, count = 1) {
+  const [first, ...rest] = crypto.getRandomValues(new Uint8Array(8));
+  return letterFor(mode, count, () => first / 256) + rest.map(b => (b % 36).toString(36)).join('');
 }
 
 const startsWith = (long, short) => short.every((m, i) => long[i] === m);

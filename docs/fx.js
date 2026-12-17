@@ -43,6 +43,12 @@ export function sound(name) {
   } catch { /* no sound on this browser */ }
   if (['tap', 'sunk', 'win', 'boom'].includes(name)) navigator.vibrate?.(name === 'tap' ? 10 : 30); // Android only
 }
+// A word over the board, like "Captured!". Goes away by itself.
+export function shout(el, text) {
+  const b = Object.assign(document.createElement('b'), { className: 'shout', textContent: text });
+  el.append(b);
+  return pause(calm ? 300 : 750).then(() => b.remove());
+}
 export function celebrate() {
   if (calm) return;
   const box = document.createElement('div');

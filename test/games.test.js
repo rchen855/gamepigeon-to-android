@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import { GAMES, play, seedOf } from '../docs/games.js';
 import * as A from '../docs/rules-action.js';
 import * as M from '../docs/rules-more.js';
+import { SEEDS } from '../docs/modes.js';
+import { allWords } from '../docs/solver.js';
 
 const rng = seed => A.random(seed);
 const shot = (dx, dy, power) => A.packShot(dx, dy, power);
@@ -196,7 +198,7 @@ test('shuffleboard: zones score, sides are out', () => {
   for (let i = 0; i < 50; i++) assert.ok(A.laneStart(Math.floor(r() * 64)).x <= 26);
 });
 test('paintball: hits only where the other side hid', () => {
-  const s = run(A.paintball, A.paintball.init(), [2 * 8 + 4, 4 * 8 + 1]);
+  const s = run(A.paintball, A.paintball.init(), [0 * 8 + 1, 1 * 8 + 2]);
   assert.deepEqual([s.lives, s.turn], [[3, 2], 1]);
 });
 test('basketball: swish, basket, miss and the buzzer', () => {
@@ -210,10 +212,12 @@ test('basketball: swish, basket, miss and the buzzer', () => {
 });
 
 test('sea battle: fleets are legal, sunk ships are ringed, hits go again', () => {
-  for (let seed = 0; seed < 200; seed++) {
-    const moves = M.randomFleet(rng(seed)), cells = moves.flatMap((m, i) => M.shipCells(m, M.FLEET[i]));
-    assert.equal(new Set(cells).size, 20);
-    run(M.seaBattle, M.seaBattle.init(), moves);
+  for (let mode = 0; mode < 3; mode++) for (let seed = 0; seed < 150; seed++) {
+    const s = M.seaBattle.init(SEEDS * mode), moves = M.randomFleet(rng(seed), s), cells = moves.flatMap((m, i) => M.shipCells(m, s.fleet[i], s.size));
+    assert.equal(new Set(cells).size, s.fleet.reduce((a, b) => a + b));
+    const set = run(M.seaBattle, s, moves);
+    assert.equal(set.turn, 1);
+    moves.forEach((m, i) => assert.ok(M.canBerth(s, moves, i, m)));
   }
   const fleet = M.randomFleet(rng(1)), s = run(M.seaBattle, M.seaBattle.init(), [...fleet, ...fleet]);
   assert.equal(s.turn, 1);
@@ -245,7 +249,7 @@ test('crazy 8: no card is ever lost or doubled, and every game ends', () => {
     let s = M.crazy8.init(seed), n = 0;
     while (s.winner === null) {
       const all = [...s.hands[0], ...s.hands[1], ...s.pile, ...s.used, s.top];
-      assert.equal(new Set(all).size, 52); assert.equal(all.length, 52);
+      assert.equal(new Set(all).size, 100); assert.equal(all.length, 100);
       const l = M.crazy8.legal(s);
       // drawing as often as possible empties the pile
       s = play(M.crazy8, s, seed % 2 ? l.at(-1) : l[Math.floor(r() * l.length)]);
@@ -253,39 +257,69 @@ test('crazy 8: no card is ever lost or doubled, and every game ends', () => {
     }
   }
 });
+test('crazy 8: a +2 is passed on, drawn, or answered for someone who cannot', () => {
+  const g = M.crazy8, find = (face, color) => [...Array(100).keys()].filter(c => M.faceOf(c) === face && M.colorOf(c) === color);
+  const [a, b] = find('+2', 0), [c] = find('+2', 1), [five] = find('5', 0), [six] = find('6', 3), [nine] = find('9', 2), wild4 = find('+4', null)[0];
+  const at = (mine, theirs) => ({ ...g.init(1), hands: [mine, theirs], top: five, color: 0 });
+  let s = play(g, at([a, nine, six], [c, six + 0]), a);
+  assert.deepEqual([s.turn, s.chain, g.legal(s)], [1, 2, [c, M.DRAW]]);
+  const passed = play(g, s, c); // nothing to add, so the first player draws all four and the other goes again
+  assert.deepEqual([passed.turn, passed.chain, passed.hands[0].length, passed.hurt], [1, 0, 6, { who: 0, n: 4 }]);
+  const took = play(g, s, M.DRAW);
+  assert.deepEqual([took.turn, took.hands[1].length], [0, 4]);
+  s = play(g, at([wild4, nine], [six, b]), wild4 + M.WILDS * 3);
+  assert.deepEqual([s.turn, s.color, s.hands[1].length], [0, 3, 6]);
+  s = play(g, at([find('skip', 0)[0], nine], [six]), find('skip', 0)[0]);
+  assert.equal(s.turn, 0);
+  assert.equal(play(g, at([a], [six]), a).winner, 0, 'going out on a +2 wins at once');
+});
 
 const WORDS = fs.readFileSync(new URL('../docs/words.txt', import.meta.url), 'utf8').split('\n');
 test('word hunt: boards hold plenty of words', () => {
   const prefixes = new Set(WORDS.flatMap(w => [...w].map((_, i) => w.slice(0, i + 1)))), set = new Set(WORDS);
+  for (let mode = 0; mode < 4; mode++) {
   const counts = [];
   for (let seed = 1; seed <= 60; seed++) {
-    const { letters } = M.wordHunt.init(seedOf(`game${1000 + seed}`)), found = new Set();
+    const { letters, w } = M.wordHunt.init(SEEDS * mode + seedOf(`game${1000 + seed}`) % SEEDS), found = new Set();
+    assert.equal(letters.filter(Boolean).length, [16, 20, 21, 25][mode]);
     const walk = (path, text) => {
       if (!prefixes.has(text)) return;
       if (set.has(text)) found.add(text);
-      for (let i = 0; i < 16; i++) if (!path.includes(i) && M.touching(path.at(-1), i)) walk([...path, i], text + letters[i]);
+      for (let i = 0; i < w * w; i++) if (letters[i] && !path.includes(i) && M.touching(path.at(-1), i, w)) walk([...path, i], text + letters[i]);
     };
-    for (let i = 0; i < 16; i++) walk([i], letters[i]);
+    letters.forEach((l, i) => l && walk([i], l));
     counts.push(found.size);
+    if (seed === 1) assert.deepEqual(allWords('wh', { letters, w }, WORDS).sort(), [...found].filter(x => x.length >= 3 && x.length <= 9).sort(), 'the solver agrees');
   }
   counts.sort((a, b) => a - b);
-  assert.ok(counts[0] >= 20, `poorest board has ${counts[0]} words, middle ${counts[30]}`);
+  assert.ok(counts[0] >= 30, `map ${mode}: poorest board has ${counts[0]} words, middle ${counts[30]}`);
+  }
 });
 test('anagrams and word bites start from real words', () => {
-  const key = w => [...w].sort().join(''), real = new Set(WORDS.filter(w => w.length === 6).map(key));
-  for (let seed = 0; seed < 200; seed++) {
-    assert.ok(real.has(key(M.anagrams.init(seed).letters)));
+  const key = w => [...w].sort().join(''), real = new Set(WORDS.map(key));
+  for (let seed = 0; seed < 600; seed++) {
+    for (const mode of [0, 1]) { const { letters } = M.anagrams.init(SEEDS * mode + seed); assert.equal(letters.length, 6 + mode); assert.ok(real.has(key(letters)), letters.join('')); }
     assert.equal(M.wordBites.init(seed).blocks.length, 11);
+    assert.equal(M.wordBites.init(seed).blocks.filter(b => b.s.length === 2).length, 5);
   }
 });
 test('word games: scores count each word once', () => {
   const g = M.wordHunt, s0 = { ...g.init(1), letters: [...'catsxxxxxxxxxxxx'] };
-  let s = run(g, s0, [0, 1, 2, 16, 0, 1, 2, 16, 0, 1, 2, 3, 16, 17]);
+  let s = run(g, s0, [0, 1, 2, 30, 0, 1, 2, 30, 0, 1, 2, 3, 30, 31]);
   assert.deepEqual(s.words[0], ['cat', 'cats']);
   assert.equal(M.wordScore(s, 0), 500);
-  s = play(g, s, 17);
+  s = play(g, s, 31);
   assert.equal(s.winner, 0);
   assert.throws(() => run(g, s0, [0, 2]), /illegal/);
+});
+
+test('what was missed: word bites uses blocks the way they can really be placed', () => {
+  const words = ['cat', 'cab', 'bat', 'tab', 'act', 'stab', 'cabs'];
+  const s = { blocks: [{ s: 'ca', down: false }, { s: 't' }, { s: 'b' }, { s: 'st', down: true }] };
+  // "ca" lies flat: whole in a row, one letter at a time in a column. "st" the other way
+  // round. So only "act" is out, which needs both letters of "ca" the wrong way about.
+  assert.deepEqual(allWords('wb', s, words), words.filter(w => w !== 'act'));
+  assert.deepEqual(allWords('an', { letters: [...'tabs'] }, words), ['bat', 'tab', 'stab']);
 });
 
 test('20 questions: text round trip, answers and both endings', () => {

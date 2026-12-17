@@ -7,31 +7,33 @@
 //   legal(state)   array of legal moves (integers), or null when there are too many
 //                  to list (aiming games); then check(state, m), if any, decides
 //   apply(state,m) next state; assumes m is legal
+//   modes          names of its variations, if it has any; see modes.js
 //   undo           true, false, or a function of the state before the move
 // The seed comes from the game's id, so both phones deal the same cards.
 // Use play() rather than apply() for anything that came from a link.
 
+import { random } from './rules-action.js';
 import {
   eightBall, nineBall, knockout, paintball, shuffleboard, golf, tanks, archery, darts, basketball,
 } from './rules-action.js';
+import { modeOf, SEEDS } from './modes.js';
 import { seaBattle, filler, crazy8, wordHunt, anagrams, wordBites, twenty } from './rules-more.js';
 
 const other = p => 1 - p;
 const range = n => Array.from({ length: n }, (_, i) => i);
 
-function lineLength(board, w, h, at, dx, dy) {
-  const who = board[at];
-  let n = 1;
+function lineThrough(board, w, h, at, dx, dy) {
+  const who = board[at], cells = [at];
   for (const s of [1, -1]) {
     let x = at % w + dx * s, y = Math.floor(at / w) + dy * s;
     while (x >= 0 && x < w && y >= 0 && y < h && board[y * w + x] === who) {
-      n++; x += dx * s; y += dy * s;
+      cells.push(y * w + x); x += dx * s; y += dy * s;
     }
   }
-  return n;
+  return cells;
 }
-const longestLine = (b, w, h, at) =>
-  Math.max(...[[1, 0], [0, 1], [1, 1], [1, -1]].map(([dx, dy]) => lineLength(b, w, h, at, dx, dy)));
+// The winning cells, or null.
+const lineOf = (n, b, w, h, at) => [[1, 0], [0, 1], [1, 1], [1, -1]].map(([dx, dy]) => lineThrough(b, w, h, at, dx, dy)).find(l => l.length >= n) ?? null;
 
 // ---------------------------------------------------------------- Four in a Row
 const four = {
@@ -43,8 +45,8 @@ const four = {
     let at = col + 35;
     while (board[at] !== null) at -= 7;
     board[at] = s.turn;
-    const winner = longestLine(board, 7, 6, at) >= 4 ? s.turn : board.includes(null) ? null : 'draw';
-    return { turn: other(s.turn), winner, board, last: at };
+    const line = lineOf(4, board, 7, 6, at), winner = line ? s.turn : board.includes(null) ? null : 'draw';
+    return { turn: other(s.turn), winner, board, last: at, line };
   },
 };
 
@@ -57,9 +59,8 @@ const gomoku = {
   apply(s, at) {
     const board = s.board.slice();
     board[at] = s.turn;
-    const winner = longestLine(board, GOMOKU_SIZE, GOMOKU_SIZE, at) >= 5 ? s.turn
-      : board.includes(null) ? null : 'draw';
-    return { turn: other(s.turn), winner, board, last: at };
+    const line = lineOf(5, board, GOMOKU_SIZE, GOMOKU_SIZE, at), winner = line ? s.turn : board.includes(null) ? null : 'draw';
+    return { turn: other(s.turn), winner, board, last: at, line };
   },
 };
 
@@ -90,14 +91,14 @@ const reversi = {
   },
   legal: s => reversiMoves(s.board, s.turn),
   apply(s, at) {
-    const board = s.board.slice();
-    for (const i of [at, ...flips(board, s.turn, at)]) board[i] = s.turn;
+    const board = s.board.slice(), flipped = flips(board, s.turn, at);
+    for (const i of [at, ...flipped]) board[i] = s.turn;
     const next = other(s.turn);
-    if (reversiMoves(board, next).length) return { turn: next, winner: null, board, last: at };
+    if (reversiMoves(board, next).length) return { turn: next, winner: null, board, flipped, last: at };
     // Opponent has no move: the same player goes again, or the game is over.
     const again = reversiMoves(board, s.turn).length > 0;
     return {
-      turn: s.turn, board, last: at,
+      turn: s.turn, board, flipped, last: at,
       winner: again ? null : byScore(countOf(board, 0), countOf(board, 1)),
     };
   },
@@ -105,23 +106,38 @@ const reversi = {
 
 // ---------------------------------------------------------------- Mancala
 // pits 0-5 + store 6 belong to player 0; pits 7-12 + store 13 to player 1.
+// Avalanche: a last seed that lands on others picks them all up and carries on.
+const MANCALA = ['Capture', 'Avalanche', 'Capture, mixed start', 'Avalanche, mixed start'];
+function mixedPits(seed) { // the same for both sides, so it is fair
+  const rnd = random(seed + 61), side = Array(6).fill(1);
+  for (let left = 18; left;) { const i = Math.floor(rnd() * 6); if (side[i] < 7) { side[i]++; left--; } }
+  return [...side, 0, ...side, 0];
+}
 const mancala = {
-  name: 'Mancala', width: 1, undo: true,
-  init: () => ({ turn: 0, winner: null, pits: range(14).map(i => i % 7 === 6 ? 0 : 4), last: null }),
+  name: 'Mancala', width: 1, undo: true, modes: MANCALA,
+  init(seed = 0) {
+    const mode = modeOf(seed, MANCALA.length);
+    return { turn: 0, winner: null, pits: mode > 1 ? mixedPits(seed) : range(14).map(i => i % 7 === 6 ? 0 : 4), avalanche: mode % 2 === 1, last: null, laps: [], took: 0 };
+  },
   legal: s => range(6).filter(i => s.pits[i + s.turn * 7]),
   apply(s, choice) {
-    const pits = s.pits.slice();
-    const mine = s.turn * 7, store = mine + 6, skip = other(s.turn) * 7 + 6;
-    let at = mine + choice, hand = pits[at];
-    const last = at;
-    pits[at] = 0;
-    while (hand) {
-      at = (at + 1) % 14;
-      if (at === skip) continue;
-      pits[at]++; hand--;
-    }
-    if (at >= mine && at < store && pits[at] === 1 && pits[12 - at]) {
-      pits[store] += pits[12 - at] + 1;
+    const pits = s.pits.slice(), laps = []; // laps: where each handful came from and how far it went
+    const mine = s.turn * 7, store = mine + 6, skip = other(s.turn) * 7 + 6, last = mine + choice;
+    let at = last, took = 0;
+    do {
+      let hand = pits[at];
+      const lap = [at];
+      pits[at] = 0;
+      while (hand) {
+        at = (at + 1) % 14;
+        if (at === skip) continue;
+        pits[at]++; hand--; lap.push(at);
+      }
+      laps.push(lap);
+    } while (s.avalanche && at !== store && pits[at] > 1);
+    if (!s.avalanche && at >= mine && at < store && pits[at] === 1 && pits[12 - at]) {
+      took = pits[12 - at] + 1;
+      pits[store] += took;
       pits[at] = pits[12 - at] = 0;
     }
     const left = p => pits.slice(p * 7, p * 7 + 6).reduce((a, b) => a + b, 0);
@@ -130,36 +146,40 @@ const mancala = {
       for (const p of [0, 1]) { pits[p * 7 + 6] += left(p); pits.fill(0, p * 7, p * 7 + 6); }
       winner = byScore(pits[6], pits[13]);
     }
-    return { turn: at === store ? s.turn : other(s.turn), winner, pits, last };
+    return { ...s, turn: at === store ? s.turn : other(s.turn), winner, pits, last, laps, took };
   },
 };
 
 // ---------------------------------------------------------------- Dots & Boxes
-// 5x5 boxes. Edges 0-29 are horizontal (6 rows of 5), 30-59 vertical (5 rows of 6).
-export const boxEdges = b => {
-  const x = b % 5, y = Math.floor(b / 5);
-  return [y * 5 + x, (y + 1) * 5 + x, 30 + y * 6 + x, 30 + y * 6 + x + 1];
+// n x n boxes. The horizontal edges come first, n + 1 rows of n, then n rows of n + 1.
+export const boxEdges = (b, n) => {
+  const x = b % n, y = Math.floor(b / n), flat = n * (n + 1);
+  return [y * n + x, (y + 1) * n + x, flat + y * (n + 1) + x, flat + y * (n + 1) + x + 1];
 };
+const DOTS = ['Small', 'Medium', 'Large'];
 const dots = {
-  name: 'Dots & Boxes', width: 1, undo: true,
-  init: () => ({ turn: 0, winner: null, edges: Array(60).fill(null), boxes: Array(25).fill(null), last: null }),
-  legal: s => range(60).filter(i => s.edges[i] === null),
+  name: 'Dots & Boxes', width: 1, undo: true, modes: DOTS,
+  init(seed = 0) {
+    const n = 3 + modeOf(seed, DOTS.length);
+    return { turn: 0, winner: null, n, edges: Array(2 * n * (n + 1)).fill(null), boxes: Array(n * n).fill(null), last: null };
+  },
+  legal: s => range(s.edges.length).filter(i => s.edges[i] === null),
   apply(s, e) {
     const edges = s.edges.slice(), boxes = s.boxes.slice();
     edges[e] = s.turn;
     let scored = false;
-    for (const b of range(25)) {
-      if (boxes[b] === null && boxEdges(b).every(i => edges[i] !== null)) { boxes[b] = s.turn; scored = true; }
+    for (const b of range(boxes.length)) {
+      if (boxes[b] === null && boxEdges(b, s.n).every(i => edges[i] !== null)) { boxes[b] = s.turn; scored = true; }
     }
     return {
-      turn: scored ? s.turn : other(s.turn), edges, boxes, last: e,
+      turn: scored ? s.turn : other(s.turn), n: s.n, edges, boxes, last: e,
       winner: boxes.includes(null) ? null : byScore(countOf(boxes, 0), countOf(boxes, 1)),
     };
   },
 };
 
 // ---------------------------------------------------------------- Checkers
-// American rules: captures are forced, a multi-jump is played one hop at a time,
+// American rules: captures are forced (except in Relaxed), a multi-jump is played one hop at a time,
 // and a man that reaches the far row is crowned and its turn ends.
 // A move is from * 64 + to on the 8x8 board.
 function checkersSteps(s, from) {
@@ -174,10 +194,11 @@ function checkersSteps(s, from) {
   }
   return { steps, jumps };
 }
+const CHECKERS = ['Must jump', 'Relaxed'];
 const checkers = {
-  name: 'Checkers', width: 2, undo: true,
-  init: () => ({
-    turn: 0, winner: null, chain: null, quiet: 0, last: null,
+  name: 'Checkers', width: 2, undo: true, modes: CHECKERS,
+  init: (seed = 0) => ({
+    relaxed: modeOf(seed, CHECKERS.length) === 1, turn: 0, winner: null, chain: null, quiet: 0, last: null,
     board: range(64).map(i => {
       const y = i >> 3;
       if ((i % 8 + y) % 2 === 0 || y === 3 || y === 4) return null;
@@ -188,7 +209,9 @@ const checkers = {
     const from = s.chain !== null ? [s.chain] : range(64).filter(i => s.board[i]?.who === s.turn);
     const all = from.map(i => checkersSteps(s, i));
     const jumps = all.flatMap(m => m.jumps);
-    return jumps.length || s.chain !== null ? jumps : all.flatMap(m => m.steps);
+    if (s.chain !== null) return jumps;
+    const steps = all.flatMap(m => m.steps);
+    return !jumps.length ? steps : s.relaxed ? [...jumps, ...steps] : jumps;
   },
   apply(s, m) {
     const from = m >> 6, to = m & 63, board = s.board.slice();
@@ -198,7 +221,7 @@ const checkers = {
     board[from] = null;
     if (jump) board[(from + to) / 2] = null;
     const quiet = jump || !piece.king ? 0 : s.quiet + 1;
-    const next = { turn: s.turn, winner: null, board, chain: to, quiet, last: m };
+    const next = { relaxed: s.relaxed, turn: s.turn, winner: null, board, chain: to, quiet, last: m };
     if (jump && !crowned && checkersSteps(next, to).jumps.length) return next;
     next.chain = null;
     next.turn = other(s.turn);
@@ -210,7 +233,9 @@ const checkers = {
 
 // ---------------------------------------------------------------- Chess
 // Board index 0 = a8, 63 = h1. Upper case = player 0 (white). A move is
-// from * 64 + to. Pawns always promote to a queen, castling is the king move.
+// from * 64 + to, and castling is the king move. A pawn about to promote can only
+// land on the last row, so the other rows say what it becomes: the last row is a
+// queen, one short of it a rook, then a bishop, then a knight.
 const isWhite = p => p >= 'A' && p <= 'Z';
 const ownerOf = p => p === null ? null : isWhite(p) ? 0 : 1;
 const DIAG = [[1, 1], [1, -1], [-1, 1], [-1, -1]], ORTH = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -234,15 +259,23 @@ function attacked(board, at, by) {
 }
 export const inCheck = (s, who) => attacked(s.board, s.board.indexOf(who === 0 ? 'K' : 'k'), other(who));
 
+const BECOMES = 'qrbn';
+// Where a chess move really lands, and what a promoting pawn turns into (else null).
+export function landing(board, m) {
+  const from = m >> 6, to = m & 63, p = board[from];
+  if (p === 'P' && from >> 3 === 1) return { to: to & 7, becomes: BECOMES[to >> 3] };
+  if (p === 'p' && from >> 3 === 6) return { to: 56 + (to & 7), becomes: BECOMES[7 - (to >> 3)] };
+  return { to, becomes: null };
+}
 function chessMove(s, m) {
-  const from = m >> 6, to = m & 63, board = s.board.slice();
+  const from = m >> 6, { to, becomes } = landing(s.board, m), board = s.board.slice();
   const p = board[from], kind = p.toLowerCase();
   board[to] = p; board[from] = null;
   let ep = null;
   if (kind === 'p') {
     if (to === s.ep) board[to + (s.turn === 0 ? 8 : -8)] = null;
     if (Math.abs(from - to) === 16) ep = (from + to) / 2;
-    if (to < 8 || to > 55) board[to] = s.turn === 0 ? 'Q' : 'q';
+    if (becomes) board[to] = s.turn === 0 ? becomes.toUpperCase() : becomes;
   }
   if (kind === 'k' && Math.abs(from - to) === 2) {
     const [a, b] = to > from ? [to + 1, to - 1] : [to - 2, to + 1];
@@ -257,7 +290,9 @@ function chessLegal(s) {
   const out = [], me = s.turn;
   const add = (from, to) => {
     const m = from * 64 + to;
-    if (!inCheck(chessMove(s, m), me)) out.push(m);
+    if (inCheck(chessMove(s, m), me)) return;
+    out.push(m);
+    if (landing(s.board, m).becomes) for (const n of [8, 16, 24]) out.push(me === 0 ? m + n : m - n);
   };
   for (const from of range(64)) {
     const p = s.board[from];
@@ -300,20 +335,32 @@ function chessLegal(s) {
 export function chessFromFen(fen) {
   const [rows, turn, castle, ep] = fen.split(' ');
   const board = [...rows.replaceAll('/', '')].flatMap(c => /\d/.test(c) ? Array(+c).fill(null) : [c]);
-  return {
-    board, turn: turn === 'w' ? 0 : 1, castle: castle === '-' ? '' : castle, winner: null, quiet: 0, last: null,
+  const s = {
+    board, turn: turn === 'w' ? 0 : 1, castle: castle === '-' ? '' : castle, winner: null, quiet: 0, last: null, why: null,
     ep: ep === '-' ? null : 'abcdefgh'.indexOf(ep[0]) + (8 - ep[1]) * 8,
   };
+  return { ...s, past: [position(s)] };
 }
+const position = s => `${s.board.map(p => p ?? '.').join('')}${s.turn}${s.castle}${s.ep}`;
+const WORTH = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+export const material = (s, who) => s.board.reduce((n, p) => n + (p !== null && ownerOf(p) === who ? WORTH[p.toLowerCase()] : 0), 0);
+// Neither side can ever mate with a lone bishop or knight.
+const tooFew = board => { const men = board.filter(p => p && !'Kk'.includes(p)); return !men.length || (men.length === 1 && 'BbNn'.includes(men[0])); };
 const chess = {
   name: 'Chess', width: 2, undo: true,
   init: () => chessFromFen('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -'),
   legal: chessLegal,
   apply(s, m) {
-    const progress = s.board[m & 63] !== null || s.board[m >> 6].toLowerCase() === 'p';
-    const next = { ...chessMove(s, m), turn: other(s.turn), winner: null, quiet: progress ? 0 : s.quiet + 1, last: m };
-    if (!chessLegal(next).length) next.winner = inCheck(next, next.turn) ? s.turn : 'draw';
-    else if (next.quiet >= 100 || next.board.filter(Boolean).length === 2) next.winner = 'draw';
+    const from = m >> 6, { to } = landing(s.board, m);
+    const progress = s.board[to] !== null || s.board[from].toLowerCase() === 'p';
+    const next = { ...chessMove(s, m), turn: other(s.turn), winner: null, why: null, quiet: progress ? 0 : s.quiet + 1, last: from * 64 + to };
+    const now = position(next), draw = why => { next.winner = 'draw'; next.why = why; };
+    next.past = progress ? [now] : [...s.past, now]; // a capture or pawn move can never be repeated
+    if (!chessLegal(next).length) {
+      if (inCheck(next, next.turn)) { next.winner = s.turn; next.why = 'Checkmate'; } else draw('Stalemate');
+    } else if (tooFew(next.board)) draw('Not enough pieces left to mate');
+    else if (next.past.filter(p => p === now).length === 3) draw('Same position three times');
+    else if (next.quiet >= 100) draw('Fifty moves without progress');
     return next;
   },
 };
@@ -353,7 +400,7 @@ export const GAMES = {
 export function seedOf(id) {
   let h = 2166136261;
   for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619) >>> 0;
-  return h % 1000003;
+  return h % SEEDS + SEEDS * parseInt(id[0], 36); // the first letter picks the variation
 }
 export const canUndo = (game, before) => typeof game.undo === 'function' ? game.undo(before) : game.undo;
 
